@@ -1,6 +1,3 @@
-"""Draws the on-screen tile monitor as one RGBA image (pure PIL, no Windows code).
-Everything is drawn at 2x and scaled down, so edges and text are smooth.
-Made by: YerpandDerp and Wynox"""
 import os
 import math
 from collections import OrderedDict
@@ -8,13 +5,13 @@ from PIL import Image, ImageDraw, ImageFont, ImageEnhance, ImageOps
 
 import themes
 
-KEY = (1, 1, 1)          # colour key, only used if smooth see-through windows aren't available
+KEY = (1, 1, 1)
 WM = "Made by: YerpandDerp and Wynox"
 SS = 2                   # supersampling factor
 
 
 class Renderer:
-    STYLE = "classic"          # indicator style: classic (bar under the icon) | ring | square
+    STYLE = "classic"
     SHOW_TIMER = True          # the seconds-left text under each indicator
 
     def __init__(self, asset_dir):
@@ -28,7 +25,7 @@ class Renderer:
         self.font_bold = os.path.join(fdir, "Poppins-Bold.ttf")
         self._cache = {}
         self._tiles = OrderedDict()  # tile pictures, most recently used last
-        self._last = None            # (what was drawn, picture) for the unchanged-frame shortcut
+        self._last = None
         self.set_theme("Classic Red")
 
     def set_theme(self, name):
@@ -80,10 +77,7 @@ class Renderer:
         d.text(xy, txt, font=font, fill=fill, anchor=anchor, stroke_width=stroke * SS,
                stroke_fill=self.c["t_stroke"])
 
-    # ------------------------------------------------------------------ change detection
     def _tile_key(self, spec, S, show_name, blink):
-        """Everything that changes how a tile looks, rounded to what can actually be seen
-        (the shown text and the bar's width in pixels). Same key = same picture."""
         q = dict(spec)
         span = S * SS
         rem, dur = q.pop("remaining", None), q.get("dur")
@@ -100,9 +94,6 @@ class Renderer:
         k = ("tile",) + self._tile_key(spec, S, show_name, blink)
         t = self._tiles.get(k)
         if t is None:
-            # keep only the recent ones: the time text changes every tenth of a second, so an old
-            # tile picture is rarely used again. Stored already shrunk to screen size (1x): the
-            # overlay is put together at 1x, so only a changed tile is ever resized.
             if len(self._tiles) >= 64:
                 self._tiles.popitem(last=False)
             big = self.tile(spec, S, show_name, blink)
@@ -112,8 +103,6 @@ class Renderer:
         return t, k
 
     def _base(self, key, W, H, draw):
-        """The tile-less part of the overlay (PAUSED / MACRO ON / watermark), drawn at 2x and
-        shrunk once; reused until the layout changes."""
         hit = self._cache.get(("base",) + key)
         if hit is None:
             for kk in [kk for kk in self._cache if kk[0] == "base"]:
@@ -123,7 +112,6 @@ class Renderer:
             hit = self._cache[("base",) + key] = img.resize((W // SS, H // SS), Image.LANCZOS)
         return hit
 
-    # ------------------------------------------------------------------ one tile (drawn at 2x)
     def tile(self, spec, S, show_name, blink):
         if Renderer.STYLE in ("ring", "square"):
             return self.tile_ring(spec, S, show_name, blink, Renderer.STYLE == "square")
@@ -219,7 +207,6 @@ class Renderer:
                        c["t_name"] if active else c["t_name_off"], stroke=1)
         return img
 
-    # ------------------------------------------------------------------ ring styles (drawn at 2x)
     @staticmethod
     def _rr_path(x0, y0, x1, y1, rad):
         """Points round a rounded square, clockwise from the top middle."""
@@ -375,7 +362,6 @@ class Renderer:
                        c["t_name"] if active else c["t_name_off"], stroke=1)
         return img
 
-    # ------------------------------------------------------------------ geometry
     @staticmethod
     def tile_size(S, show_name):
         """(width, height) of one tile on screen (1x pixels)."""
@@ -414,8 +400,6 @@ class Renderer:
         return W, H, head, pos
 
     def auto_positions(self, keys, S=72, cols=2, show_name=True, watermark=True):
-        """Where each tile sits in the automatic layout: {key: (x, y)} relative to the overlay's top-left
-        (1x pixels), plus the overlay's (W, H)."""
         W, H, _, pos = self._auto_layout(len(keys), S, cols, show_name, False, watermark, None)
         return {key: (x // SS, y // SS) for key, (x, y) in zip(keys, pos)}, (W // SS, H // SS)
 
@@ -442,12 +426,10 @@ class Renderer:
             fw = self.font(self.font_bold, max(8, int(S * 0.13)) * k)
             self._text(d, (W / 2, H - foot / 2), WM, fw, c["t_name"], stroke=1)
 
-    # ------------------------------------------------------------------ whole monitor
     def render(self, specs, S=72, cols=2, show_name=True, paused=False, blink=False, watermark=True, badge=None):
-        """Automatic grid layout. Returns an RGBA image (transparent where there are no tiles)."""
+        """Automatic grid layout"""
         k = SS
         made = [self.tile_cached(s, S, show_name, blink) for s in specs]
-        # nothing visible changed since last time: hand back the same picture (no redraw needed)
         whole = ("auto", tuple(m[1] for m in made), S, cols, show_name, paused, watermark, badge, self.theme_name)
         if self._last is not None and self._last[0] == whole:
             return self._last[1]
@@ -465,9 +447,6 @@ class Renderer:
 
     def render_custom(self, specs, positions, S=72, show_name=True, paused=False, blink=False, watermark=True,
                       badge=None, sizes=None):
-        """Free layout: positions = {tile key: (x, y)} where each tile goes (1x pixels, any origin).
-        Returns (RGBA image, x, y): the image and where its top-left goes in the same coordinates.
-        PAUSED / MACRO ON sit just above the tiles, the watermark just under them."""
         k = SS
         sizes = sizes or {}
         szs = [int(sizes.get(s.get("tk", s["key"]), S)) for s in specs]     # each indicator can have its own size
@@ -512,7 +491,6 @@ class Renderer:
 
 
 def flatten_on_key(rgba):
-    """For the fallback colour-key window: solid pixels keep their colour, the rest become KEY."""
     bg = Image.new("RGB", rgba.size, KEY)
     a = rgba.getchannel("A").point(lambda v: 255 if v >= 128 else 0)
     bg.paste(rgba.convert("RGB"), (0, 0), a)
@@ -553,8 +531,6 @@ def _pil_motif(d, kind, x, y, r, col):
 
 
 def smiley_banner(renderer, seconds, theme_name, pulse=0.0, scale=1.0):
-    """Compact themed 'GO FOR SMILEY' ribbon: see-through theme background, theme border,
-    theme decorations either side, time left inline. Returns RGBA."""
     th = themes.get(theme_name)
     t = themes.tile_colors(th)
 

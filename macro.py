@@ -1,5 +1,3 @@
-"""Boost macro: presses hotbar keys 1-7 on a timer while Roblox is the active window.
-Made by: YerpandDerp and Wynox"""
 import ctypes
 import ctypes.wintypes as wt
 import threading
@@ -59,10 +57,9 @@ class BoostMacro(threading.Thread):
     def __init__(self, get_settings, get_coconut=None):
         super().__init__(daemon=True)
         self.get = get_settings          # returns (slots[7] bools, intervals[7] seconds)
-        # returns None (coconut off / can't tell) or dict(slot, every, need): need = Haste wants a coconut now
         self.get_coconut = get_coconut
         self.coconut_next = 0.0
-        self.always_on = False           # "When you leave Roblox: Keep running" - press keys in any window
+        self.always_on = False
         self.running = False
         self.waiting = False             # running, but Roblox isn't the active window
         self.stop_evt = threading.Event()
