@@ -1,4 +1,4 @@
-PHLOX  V1.4 (test)
+PHLOX  V1.4
 Made by: YerpandDerp and Wynox
 =================================================
 
