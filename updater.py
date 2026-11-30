@@ -1,12 +1,4 @@
-"""Update checker / installer.
-
-Asks GitHub for the newest release of the Phlox repo. If it's newer than this copy, Phlox offers it
-on Home. Installing downloads the release zip (only from this repo's own release files), unpacks it
-next to the app, and a small helper swaps the files once Phlox has closed, then starts the new one.
-Settings live in %APPDATA%, so nothing is lost.
-
-Made by: YerpandDerp and Wynox
-"""
+"""Update checker / installer"""
 import json
 import os
 import re
@@ -27,7 +19,6 @@ UA = "Phlox-updater"
 
 
 def parse_version(s):
-    """'V1.4' / 'v1.4.1' / 'Phlox V1.5' -> (1, 4, 0) style tuple (missing parts are 0)."""
     nums = [int(x) for x in re.findall(r"\d+", s or "")][:3]
     return tuple(nums + [0] * (3 - len(nums)))
 
@@ -41,7 +32,6 @@ def app_dir():
 
 
 class Updater:
-    """state: idle | checking | latest | available | downloading | ready | error"""
 
     def __init__(self, current_version):
         self.current = current_version
@@ -53,7 +43,6 @@ class Updater:
         self._bat = None
         self._lock = threading.Lock()
 
-    # ------------------------------------------------------------------ check
     def check_async(self):
         with self._lock:
             if self.state in ("checking", "downloading", "ready"):
@@ -81,9 +70,7 @@ class Updater:
             self.error = str(ex)[:120]
         self.checked_at = time.time()
 
-    # ------------------------------------------------------------------ install
     def can_install(self):
-        """In-app install only works for the built app (Phlox.exe); from source it opens the page."""
         return frozen() and self.latest is not None and bool(self.latest.get("url"))
 
     def install_async(self):
@@ -138,9 +125,6 @@ class Updater:
 
     @staticmethod
     def _write_helper(work, src, dst):
-        """A tiny batch file that waits for Phlox to close, swaps the files and starts it again.
-        _internal is mirrored (old library files removed); Phlox.exe and loose files are copied over.
-        reports / recordings next to the app are left alone."""
         pid = os.getpid()
         bat = os.path.join(work, "apply_update.bat")
         lines = [
@@ -158,7 +142,7 @@ class Updater:
         return bat
 
     def launch_helper(self):
-        """Start the swap helper (hidden). The caller must close Phlox straight after."""
+        """Start the swap helper (hidden)"""
         if self.state != "ready" or not self._bat:
             return False
         flags = 0x08000000 | 0x00000008                # CREATE_NO_WINDOW | DETACHED_PROCESS

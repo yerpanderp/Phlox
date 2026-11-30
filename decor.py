@@ -1,5 +1,3 @@
-"""Little cartoon decorations for each theme, drawn with PIL (no image files needed).
-Made by: YerpandDerp and Wynox"""
 import math
 from PIL import Image, ImageDraw
 
@@ -35,7 +33,6 @@ def _heart(d, cx, cy, s, fill, ol=OUT):
     _poly(d, pts, fill, ol)
 
 
-# ------------------------------------------------------------------ sprites (64x64 logical)
 def gingerbread(d, S):
     b = (196, 120, 60)
     _c(d, S * .5, S * .22, S * .14, b)
@@ -366,7 +363,6 @@ _cache = {}
 
 
 def sprite(theme, i, size):
-    """RGBA picture of decoration i (wraps around) for a theme, size x size pixels."""
     fns = SPRITES.get(theme) or SPRITES["Classic Red"]
     k = (theme, i % len(fns), size)
     if k not in _cache:
@@ -378,7 +374,6 @@ def sprite(theme, i, size):
 
 
 def strip(theme, width, height, bg, line_col):
-    """A garland strip: a wavy string with the theme's decorations hanging along it."""
     k = 2
     im = Image.new("RGBA", (width * k, height * k), bg)
     d = ImageDraw.Draw(im)

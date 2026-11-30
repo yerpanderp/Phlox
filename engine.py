@@ -1,31 +1,12 @@
-"""
-Buff detection + tracking engine for the BSS Buff Monitor.
-Made by: YerpandDerp and Wynox
-Pure numpy/OpenCV so it can be tested without Windows.
-
-How it works
-------------
-1. Find the buff bar row and the icon grid (icons are 38px at 1920x1080).
-2. Recognise each icon against saved pictures of every tracked buff, taken
-   from real boost footage at every stage of its timer.
-3. Follow each buff from frame to frame (icons slide left as others expire).
-4. Timers are steady countdowns from the buff's duration. A timer restarts
-   when the icon is back to 100% colour, or when a new stack is picked up.
-   The coloured part of an icon drains from the top down; we measure how
-   many rows no longer look like the icon did when it was fresh.
-5. If the app starts while a buff is already part-way, we estimate the time
-   left once from how drained it looks, then go exact at the next refresh.
-"""
+"""Buff detection + tracking engine for the BSS Buff Monitor"""
 import os, time
 import numpy as np
 import cv2
 
-BASE = 38  # icon size in pixels at the reference (1920x1080) setup
+BASE = 38
 
-# ----------------------------------------------------------------- buff table
 # kind: timer | morph | marks
 BUFFS = [
-    # id               name                 dur    kind     stack  voice_text            warn_at
     dict(id="precision",      name="Precision",          dur=60,   kind="timer", stack=True,  voice="precision",      warn=20),
     dict(id="precise_marks",  name="Precise Marks",      dur=None, kind="marks", stack=True,  voice="precise marks",  warn=None),
     dict(id="inspire",        name="Inspire",            dur=5,    kind="timer", stack=True,  voice="inspire",        warn=2),
@@ -38,7 +19,6 @@ BUFFS = [
     dict(id="pink_petal",     name="Pink Petal",         dur=7.5,   kind="timer", stack=True,  voice="pink petal",     warn=2),
     dict(id="field_boost",    name="Pepper Boost", dur=15 * 60, kind="timer", stack=True, voice="pepper boost", warn=30),
     dict(id="super_smoothie", name="Super Smoothie",     dur=20 * 60, kind="timer", stack=False, voice="smoothie",  warn=30),
-    # counters (no timer). X-Flame / Scorching Star live in the ability-token row at the bottom
     dict(id="x_flame",        name="X-Flame",            dur=None, kind="ability", stack=False, voice=None, warn=None, cap=25, cd=20),
     dict(id="scorching_star", name="Scorching Star",     dur=None, kind="ability", stack=False, voice=None, warn=None, cap=30, cd=60),
     dict(id="dark_heat",      name="Dark Heat",          dur=None, kind="count",   stack=True,  voice=None, warn=None),
@@ -54,19 +34,15 @@ MORPHS = [
 ]
 MORPH_DUR = 30
 MAX_MORPH_TILES = 3        # bear morph indicators that can show at once
-IGNORE_IDS = {"scarlet_petal", "puffshroom", "white_petal", "coconut_haste", "blue_boost"}   # recognised only so they are never mistaken for tracked buffs
+IGNORE_IDS = {"scarlet_petal", "puffshroom", "white_petal", "coconut_haste", "blue_boost"}
 MORPH_IDS = {m["id"] for m in MORPHS}
 RESYNC_IDS = {"precision"}
-# icons whose colour fill drains one pixel row at a time: timed from the fill line (measured on real captures)
-#   strict: thin bright fill seen across most of the icon (Precision)
-#   soft:   fill mostly hidden behind the picture, only a few pixels per row show (Super Smoothie, Field Boost)
 FILL_IDS = {"precision": "strict", "super_smoothie": "soft", "field_boost": "soft", "haste": "white", "melody": "white",
             "focus": "bg", "red_boost": "bg"}
-WHITE_IDS = ("haste", "melody")    # white icons whose background drains (goes see-through) from the top
+WHITE_IDS = ("haste", "melody")
 FILL_COLOR = {"super_smoothie": (80, 196, 249), "field_boost": (82, 184, 195)}   # BGR of the fill, live captures
 ALL_IDS = [b["id"] for b in BUFFS] + [m["id"] for m in MORPHS]
 
-# per-buff recognition thresholds (structure score, max colour distance)
 THRESH = {i: (0.62, 0.10) for i in ALL_IDS}
 THRESH.update({
     "scarlet_petal": (0.58, 0.10),
@@ -79,10 +55,9 @@ THRESH.update({
     "black_bear": (0.55, 0.10),
 })
 for _m in ("mother_bear", "science_bear", "panda_bear", "polar_bear", "brown_bear", "black_bear"):
-    THRESH[_m] = (0.50, 0.05)      # plain bear faces have little texture; colour must match closely
+    THRESH[_m] = (0.50, 0.05)
 
 
-# ======================================================================= grid
 def row_candidates(band, lo, hi, k=4):
     g = band.astype(np.int16)
     rowe = np.abs(np.diff(g, axis=0)).sum(axis=2).sum(axis=1).astype(np.int64)
@@ -121,7 +96,7 @@ def find_row(band, cell_guess):
 
 
 def find_columns(row, size, around=None):
-    """Find icon pitch + offset. around=(P, ph) limits the search near a previous answer."""
+    """Find icon pitch + offset"""
     g = row.astype(np.int16)
     e = np.abs(np.diff(g, axis=1)).sum(axis=2).sum(axis=0).astype(np.float64)
     if e.size == 0:
@@ -149,7 +124,6 @@ def find_columns(row, size, around=None):
     return P, (ph + 1) % P
 
 
-# =============================================================== recognition
 BANDS = [(2, 8), (8, 14), (14, 20), (20, 26), (26, 32), (32, 37)]
 
 
@@ -160,14 +134,12 @@ def _prep(cell):
 
 
 def _cols(b0):
-    # skip the stack number in the bottom-right (2-3 digit numbers reach far left)
     if b0 < 20:
         return (2, 36)
     return (2, 12) if b0 < 26 else (2, 10)
 
 
 def feats(cell):
-    # same features as before, computed for all three colour channels at once (much less CPU)
     c = _prep(cell)
     st, ch, flat = [], [], []
     for b0, b1 in BANDS:
@@ -189,7 +161,6 @@ def feats(cell):
 
 
 def feats_batch(cells):
-    """feats() for many icons at once: one stack of numpy work instead of one per icon."""
     C = np.stack([_prep(c) for c in cells])                    # (N, 38, 38, 3)
     N = len(C)
     st, ch, flat = [], [], []
@@ -212,14 +183,12 @@ def feats_batch(cells):
 
 
 def score(fa, fb):
-    # plain patches carry no shape: two plain patches count as a match
     both = float((fa[2] & fb[2]).sum())
     s = (float(fa[0] @ fb[0]) + both) / (len(BANDS) * 3)
     cd = float(np.abs(fa[1] - fb[1]).sum(axis=1).mean())
     return s, cd
 
 
-# ===================================================================== OCR
 GW, GH = 8, 11
 
 
@@ -253,8 +222,6 @@ def text_components(cell, thr=165, dark_thr=150, ring_ratio=0.3):
 
 
 def enclosed_components(cell, dark_thr=215):
-    """Stack numbers on a white icon (Haste): the white digits touch the white background, so
-    find them as white areas fully enclosed by their dark outline instead."""
     c = cell.astype(np.int16)
     h, w = c.shape[:2]
     y0, x0 = int(h * 0.45), int(w * 0.30)
@@ -275,7 +242,7 @@ def enclosed_components(cell, dark_thr=215):
         m = (lab == i).astype(np.uint8)
         ring = cv2.dilate(m, np.ones((3, 3), np.uint8)) - m
         if ring.sum() == 0 or (mn[ring > 0] < 120).mean() < 0.5:
-            continue                                   # not outlined in black (e.g. white between the runner's legs)
+            continue
         g = r[y:y + ch, x:x + cw].min(axis=2).astype(np.float32)
         g = np.clip((g - 60) / (243 - 60), 0, 1) * (lab[y:y + ch, x:x + cw] == i)
         comps.append((int(x0 + x), int(y0 + y), int(cw), int(ch), g))
@@ -322,7 +289,6 @@ def read_stack(cell, glyphs, min_conf=0.55, comps=None):
         return None
 
 
-# =================================================================== veil
 def _blur(c):
     if c.shape[:2] != (BASE, BASE):
         c = cv2.resize(c, (BASE, BASE), interpolation=cv2.INTER_AREA)
@@ -330,9 +296,7 @@ def _blur(c):
 
 
 def row_changed(cur, ref, T=60, mask=None):
-    """Per row: fraction of pixels that no longer match the fresh icon.
-    Works whether the drained part looks lighter or darker. `mask` marks the
-    pixels that actually drain (the icon's background, not its symbol)."""
+    """Per row: fraction of pixels that no longer match the fresh icon"""
     d = np.abs(_blur(cur) - _blur(ref)).sum(axis=2) > T
     out = np.empty(BASE)
     for y in range(BASE):
@@ -365,8 +329,6 @@ def ncc(a, b):
 
 
 def fill_line(cell, color=None):
-    """Precision-style icons: the coloured fill drains from the top, leaving the game showing through.
-    Returns (rows drained from the top, fill colour) on the icon's own pixel grid, or (None, color)."""
     c = cell.astype(np.float32)
     H, W = c.shape[:2]
     if color is None:                                   # fill colour: bottom-left corner (drains last)
@@ -379,7 +341,6 @@ def fill_line(cell, color=None):
     k = 0
     while k < H and not filled[k]:
         k += 1
-    # ignore stray matches above the real line: rows below k must be (almost) all filled
     while k < H - 3 and filled[k:].mean() < 0.85:
         k += 1
         while k < H and not filled[k]:
@@ -388,8 +349,6 @@ def fill_line(cell, color=None):
 
 
 def _tight_fill(cell, color, k):
-    """The rows below the line really are the icon's own fill (not something purple behind a
-    see-through icon): those pixels sit very close to the learned colour."""
     if color is None:
         return True
     c = cell[k:].astype(np.float32).reshape(-1, 3)
@@ -399,9 +358,6 @@ def _tight_fill(cell, color, k):
 
 
 def fill_line_soft(cell, color):
-    """Like fill_line, for icons whose picture covers most of the fill (only a few pixels per row show).
-    Walks up from the bottom through rows with at least 2 fill-coloured pixels, stepping over short
-    gaps (outlines in the picture). Returns (rows drained from the top, color) or (None, color)."""
     c = cell.astype(np.float32)
     H = c.shape[0]
     d = np.sqrt(((c - np.asarray(color, np.float32)) ** 2).sum(axis=2))
@@ -413,7 +369,6 @@ def fill_line_soft(cell, color):
         if filled[k - 1]:
             k -= 1
             continue
-        # a gap: step over it (up to 3 rows) only if at least 2 filled rows sit right above it
         j = k - 1
         while j > 0 and not filled[j - 1] and k - j < 4:
             j -= 1
@@ -434,7 +389,6 @@ def _bg_red_boost(c):
     return (G > 215) & (G - R > 45) & (G - B > 30)          # light green behind the red flower
 
 
-# icons whose coloured background drains (goes see-through) from the top: which pixels are still "fresh"
 BG_PRED = {"focus": _bg_focus, "red_boost": _bg_red_boost}
 
 
@@ -448,14 +402,11 @@ def _sym_red_boost(c):
     return (R > 150) & (R - G > 60) & (R - B > 50)           # the red flower
 
 
-# these icons' picture stays solid while the background drains, so the picture's outline recognises
-# them at any drain level (the normal matcher only knows them fresh). (mask, min overlap, rows used)
 SYMBOLS = {"focus": (_sym_focus, 0.50, 18), "red_boost": (_sym_red_boost, 0.60, 0)}
 
 
 def fill_line_bg(cell, bid, ref):
-    """Row (0-37) where the fresh background starts, read on a 38px icon. Rows that are all picture
-    (no background when fresh, from ref) can't tell, so the line jumps over them. None = can't read."""
+    """Row (0-37) where the fresh background starts, read on a 38px icon"""
     c = cell if cell.shape[:2] == (BASE, BASE) else cv2.resize(cell, (BASE, BASE), interpolation=cv2.INTER_AREA)
     cnt = BG_PRED[bid](c.astype(np.int16)).sum(axis=1)
     info = ref >= 4
@@ -470,8 +421,6 @@ def fill_line_bg(cell, bid, ref):
 
 
 def looks_like_bear_face(cell):
-    """A morph icon that has just popped is a bear face seen from the front: left/right symmetric
-    with dark eyes and nose. Plain game scenery that happens to be bear-coloured is neither."""
     c = cell if cell.shape[:2] == (BASE, BASE) else cv2.resize(cell, (BASE, BASE), interpolation=cv2.INTER_AREA)
     face = c[8:36, 3:35].astype(np.int16)
     if float(np.abs(face - face[:, ::-1]).mean()) > 4.5:
@@ -481,8 +430,7 @@ def looks_like_bear_face(cell):
 
 
 def is_white_petal(cell):
-    """White petals have the same shape as pink ones but almost no colour.
-    Pink petal pixels are clearly redder than green (R-G about +40..+65); white ones are about 0."""
+    """White petals have the same shape as pink ones but almost no colour"""
     hsv = cv2.cvtColor(cell, cv2.COLOR_BGR2HSV)
     m = hsv[..., 2] > 150
     if m.sum() < 80:
@@ -492,8 +440,7 @@ def is_white_petal(cell):
 
 
 def red_vs_scarlet(cell):
-    """Red Bloom petal is a brighter red than Scarlet Bloom. The dark drain shade grows
-    from the top, so judge by the brightest leaf row (the unshaded part)."""
+    """Red Bloom petal is a brighter red than Scarlet Bloom"""
     c = cell.astype(np.float32)
     B, G, R = c[:, :, 0], c[:, :, 1], c[:, :, 2]
     leaf = (R > 2 * G) & (R > 1.5 * B) & (R > 60)
@@ -507,8 +454,6 @@ def red_vs_scarlet(cell):
     return "red_petal" if best >= 160 else "scarlet_petal"
 
 
-
-# ============================================================ white icons
 def _white_mask(c):
     mn = c.min(axis=2)
     mx = c.max(axis=2)
@@ -516,10 +461,7 @@ def _white_mask(c):
 
 
 class WhiteIcon:
-    """Haste / Melody: a grey or black symbol on a white background. As the buff runs out the
-    background drains from the top down (the game shows through, darker), the symbol stays.
-    They're recognised by the symbol (colour + shape) in the rows that are still white, and timed
-    from how many rows are still white (one row every dur/38 seconds)."""
+    """Haste / Melody: a grey or black symbol on a white background"""
 
     def __init__(self, tpl, sym_max=200, skip_number=True):
         t = cv2.resize(tpl, (BASE, BASE), interpolation=cv2.INTER_AREA) if tpl.shape[:2] != (BASE, BASE) else tpl
@@ -549,7 +491,6 @@ class WhiteIcon:
         self.rowsB = B.sum(axis=1)
 
     def _live_from_mask(self, W):
-        """First row (0..38) from which the background is still white all the way down; None if not white at all."""
         ok = self.rowsB >= 4
         fr = (W & self.B).sum(axis=1) / np.maximum(self.rowsB, 1)
         ys = np.where(ok)[0]
@@ -562,7 +503,7 @@ class WhiteIcon:
         return self._live_from_mask(_white_mask(cc))
 
     def analyse(self, cell, min_n=25):
-        """-> (match 0..1, first white row or None). match is how well the symbol fits in the white rows."""
+        """-> (match 0..1, first white row or None)"""
         c = cell if cell.shape[:2] == (BASE, BASE) else cv2.resize(cell, (BASE, BASE), interpolation=cv2.INTER_AREA)
         pad = cv2.copyMakeBorder(c, 1, 1, 1, 1, cv2.BORDER_REPLICATE).astype(np.int16)
         Wp = _white_mask(pad)
@@ -577,7 +518,6 @@ class WhiteIcon:
             if int(Sl.sum()) < min_n:
                 continue
             cc = pad[1 + dy:1 + dy + BASE, 1 + dx:1 + dx + BASE]
-            # shape: correlation of the still-white rows with the fresh icon (brightness-proof),
             # colour: the symbol pixels themselves
             R = self.shape_mask.copy()
             R[:first] = False
@@ -595,12 +535,11 @@ class WhiteIcon:
         return best
 
 
-# ================================================================= library
 class Library:
     def __init__(self, asset_dir):
         self._cache = {}
         self.templates = {}   # id -> list of (feats, image)
-        self.fresh = {}       # id -> pictures of the icon at 100% (for start-up estimates)
+        self.fresh = {}
         tdir = os.path.join(asset_dir, "templates")
         for bid in os.listdir(tdir):
             L = []
@@ -614,8 +553,6 @@ class Library:
                     self.fresh.setdefault(bid, []).append(im)
             if L:
                 self.templates[bid] = L
-        # bear faces have little texture, so morphs are matched on colour/shape of the
-        # lower face (the part that drains last) by plain pixel distance
         self.morph_ids, mt = [], []
         for bid in sorted(MORPH_IDS) + ["puffshroom"]:
             for _, im in self.templates.get(bid, []):
@@ -635,7 +572,7 @@ class Library:
             im = cv2.imread(os.path.join(sdir, bid + ".png"))
             if im is not None:
                 self.sym[bid] = fn(cv2.resize(im, (BASE, BASE), interpolation=cv2.INTER_AREA))
-        self.bg_ref = {}      # per-row count of fresh background pixels for BG_PRED icons
+        self.bg_ref = {}
         for bid, pred in BG_PRED.items():
             fr = self.fresh.get(bid)
             if fr:
@@ -658,7 +595,7 @@ class Library:
                 self.glyphs[d] = np.stack(vs)
 
     def classify(self, cell, enabled, sens=0.0):
-        """returns (id, score, template image) or None. sens shifts thresholds (+ = stricter)."""
+        """returns (id, score, template image) or None"""
         key = (hash(cell.tobytes()), sens, len(enabled))
         hit = self._cache.get(key, 0)
         if hit != 0:
@@ -685,11 +622,9 @@ class Library:
             self._build_matrix()
         N = len(cells)
         F0, F1, F2 = feats_batch(cells)
-        # shape score: both parts as one matrix product (was an (N, M, K) boolean array per frame)
         S = (F0.astype(np.float32) @ self.m_st.T + F2.astype(np.float32) @ self.m_flat_f.T) / (len(BANDS) * 3)
         en = self._enabled_mask(enabled)
         cand = (S >= self.m_ths + sens) & en[None]
-        # colour distance only for the pairs whose shape already fits (a handful instead of N x M)
         OK = np.zeros_like(cand)
         VAL = np.full(S.shape, -1e9, np.float32)
         ii, jj = np.nonzero(cand)
@@ -702,7 +637,6 @@ class Library:
         if self.morph_tpl is not None:
             A = np.stack([_blur(c)[14:36, 4:34] for c in cells]).astype(np.float32)
             T = self.morph_tpl
-            # coarse pass on every 2nd pixel, then the exact distance for the 3 closest templates
             Ac = A[:, ::2, ::2].reshape(N, -1)
             Tc = getattr(self, "_morph_coarse", None)
             if Tc is None:
@@ -788,12 +722,8 @@ class Library:
         return str(self.m_ids[i]), float(s[i]), None
 
 
-
-# ================================================================ abilities
 class Abilities:
-    """X-Flame and Scorching Star tokens in the bottom ability row.
-    Shows their count (e.g. 20/25). When a token pops it disappears for its
-    cooldown (20s / 60s); the tile counts that down instead."""
+    """X-Flame and Scorching Star tokens in the bottom ability row"""
     SIZE = 38
     PRESENT = 0.80
 
@@ -814,7 +744,7 @@ class Abilities:
         self.raw_small = {aid: [cv2.resize(t, (19, 19), interpolation=cv2.INTER_AREA) for t in self.raw[aid][:4]]
                           for aid in ABILITY_IDS}
         self.cv_mask_small = cv2.resize(self.cv_mask, (19, 19), interpolation=cv2.INTER_NEAREST)
-        self.want = set(ABILITY_IDS)      # abilities ticked in the menu (others aren't searched for)
+        self.want = set(ABILITY_IDS)
         self.search_gap = 1.0
         self.glyphs = None
         self.pos = {a: None for a in ABILITY_IDS}           # top-left of the token in the band
@@ -842,7 +772,6 @@ class Abilities:
         return float((self.tpl[aid] @ self._vec(cell)).max())
 
     def _search(self, band, ids=ABILITY_IDS):
-        # rough search at half size (about 8x less work), then a fine check at full size
         small = cv2.resize(band, (band.shape[1] // 2, band.shape[0] // 2), interpolation=cv2.INTER_AREA)
         for aid in ids:
             if not self.raw[aid]:
@@ -935,7 +864,6 @@ class Abilities:
         if want and now - self.search_t > self.search_gap:
             self.search_t = now
             self._search(band, want)
-            # not on screen (not equipped?): look less and less often, up to every 5s
             self.search_gap = 1.0 if all(self.pos[a] is not None for a in want) else min(5.0, self.search_gap * 1.6)
         for aid in ABILITY_IDS:
             p = self.pos[aid]
@@ -957,9 +885,6 @@ class Abilities:
             self.debug[aid] = round(best[0], 2) if best else None
             present = bool(best and best[0] >= self.PRESENT)
             if present and self.cd_start[aid] is not None:
-                # while cooling down the token stays on screen, faded, with a red 'NNs' on it -
-                # it can still match the picture, so the countdown text decides; and with seconds
-                # still to go it has to look normal for ~1s in a row before the cooldown is over
                 cdv = self._read_cd(band, p[0], p[1])
                 left = self.cd[aid] - (now - self.cd_start[aid])
                 self.back_run = getattr(self, "back_run", {})
@@ -991,8 +916,6 @@ class Abilities:
                     cand, n = int(vals[np.argmax(counts)]), int(counts.max())
                     cur = self.count[aid]
                     last2 = self.hist[aid][-2:]
-                    # counts only go up until the token pops, so a lower read is almost
-                    # always a dropped digit; only accept one if it's read every time
                     if cur is None:
                         if n >= 2:
                             self.count[aid] = cand
@@ -1007,7 +930,6 @@ class Abilities:
                 accepted = False
                 if cdv is not None and 2 <= cdv <= self.cd[aid]:
                     self.cd_hist[aid] = [(t, v) for t, v in self.cd_hist[aid] if now - t <= 3.0] + [(now, cdv)]
-                    # three reads in a row that agree with a clock ticking down -> trust the game's number
                     h = self.cd_hist[aid]
                     if len(h) >= 3:
                         ok = all(abs((h[j][1] - (h[j + 1][0] - h[j][0])) - h[j + 1][1]) <= 1.2
@@ -1028,7 +950,6 @@ class Abilities:
                 elif self.cd_start[aid] is None and now - self.missing_since[aid] >= 0.8 and \
                         (self.count[aid] is None or self.count[aid] >= self.cap[aid] - 3):
                     self.cd_start[aid] = self.missing_since[aid]  # gone with no readable text: assume it popped
-                    # (only when it was nearly full - a token can't pop at 0 or 5)
                 elif self.cd_start[aid] is not None and \
                         now - self.cd_start[aid] > self.cd[aid] + 20:
                     self.pos[aid] = None                          # long gone: look for it again
@@ -1036,7 +957,6 @@ class Abilities:
                     self.count[aid] = None
 
     def low_ok(self, aid, cand):
-        # a lower count is only believed if it's been read the same way for a while
         self.low_run = getattr(self, "low_run", {})
         k = (aid, cand)
         self.low_run[k] = self.low_run.get(k, 0) + 1
@@ -1067,7 +987,6 @@ class Abilities:
         return st
 
 
-# ================================================================= tracker
 class Track:
     def __init__(self, bid, now, dur):
         self.id = bid
@@ -1078,8 +997,8 @@ class Track:
         self.slot = None           # where the icon sits in the bar
         self.cell = None           # last picture of the icon
         self.ref = None            # picture of the icon at 100% (fresh)
-        self.ref_due = now + 0.4   # grab the fresh picture after the pop-in animation
-        self.estimated = False     # timer guessed from the drain (app opened mid-buff)
+        self.ref_due = now + 0.4
+        self.estimated = False
         self.checked_start = False
         self.stack = None
         self.stack_hist = []
@@ -1092,8 +1011,8 @@ class Track:
         self.resume_check = False
         self.fill_ok = False       # timed from the fill line (FILL_IDS)
         self.fill_prev = None      # (time, rows drained) last frame
-        self.fill_pending = None   # a refill seen once, waiting for one more frame to confirm
-        self.fill_marks = []       # start-time estimates from each row crossing this cycle
+        self.fill_pending = None
+        self.fill_marks = []
         self.fill_color = None
 
     def remaining(self, now):
@@ -1105,9 +1024,9 @@ class Track:
 class Engine:
     """feed(band_bgr, now) -> (state dict, list of voice events)"""
     APPEAR_HITS = 2        # frames a buff must be seen before it counts
-    LOST_AFTER = 1.0       # grey the tile after the icon has been gone this long
-    RESUME_WITHIN = 6.0    # a buff that comes back this soon keeps its timer (detection blip)
-    RECHECK = 1.0          # an unchanged icon is fully re-recognised at least this often
+    LOST_AFTER = 1.0
+    RESUME_WITHIN = 6.0
+    RECHECK = 1.0
 
     def __init__(self, asset_dir):
         self.lib = Library(asset_dir)
@@ -1129,12 +1048,11 @@ class Engine:
         self.paused_since = None
         self.last_bottom = None
         self.abilities = Abilities(asset_dir)
-        self._slot_cache = {}    # slot -> (thumbnail, label, time, settings) from the last full check
+        self._slot_cache = {}
         self.rec = None          # calibration recorder (F6), see start_rec()
-        self.runners = []        # Haste-looking icons on the bar: real Haste vs Coconut Haste (see _resolve_runners)
-        self.warn_at = {}        # user-set warning times (seconds left) from the menu
+        self.runners = []
+        self.warn_at = {}
 
-    # -------------------------------------------------------------- grid
     def _grid_cells(self, band, grid):
         top, h, P, ph = grid
         row = band[top:top + h]
@@ -1149,7 +1067,6 @@ class Engine:
         return out
 
     def _cells(self, band, now):
-        # a bar we've locked onto doesn't move: re-check it every 2s (it was every 0.5s, a big share of the CPU)
         recheck = 2.0 if self.grid_hits >= 3 else (0.5 if self.grid_hits > 0 else 0.3)
         if self.grid is None or now - self.grid_time > recheck:
             if self.icon_px:
@@ -1182,8 +1099,6 @@ class Engine:
             if best is None:
                 return [] if self.grid is None else self._grid_cells(band, self.grid)
             if keep and cur_hits is not None and best[0][0] < cur_hits + 2:
-                # the grid we have still works about as well: keep it (one odd frame - an effect,
-                # a menu - mustn't move it, that greyed every tile for a second or two)
                 self.grid_hits = max(cur_hits, 1)
             elif best[0][0] > 0 or self.grid is None:
                 self.grid = best[1]
@@ -1206,7 +1121,6 @@ class Engine:
         self.grid_hits = 0
         self._slot_cache = {}
 
-    # -------------------------------------------------------------- helpers
     def dur_for(self, bid):
         nominal = MORPH_DUR if bid in MORPH_IDS else BUF_BY_ID[bid]["dur"]
         if not nominal:
@@ -1241,12 +1155,7 @@ class Engine:
         self.log.append((now, why, tr.id))
 
     def _fill_timer(self, tr, raw, now, dur, kind="strict"):
-        """Exact timing for icons whose fill drains one pixel row at a time.
-        With an icon H pixels tall, row k empties at (k - 0.5) * dur / H seconds after the buff
-        (re)started - measured on real captures (Precision to ~0.05s, Super Smoothie and Field Boost
-        to within a frame or two). Every row crossing pins the start time, a refill means a refresh
-        (even a quick re-proc at max stacks), and after tabbing back in the line puts the timer
-        right again within one row."""
+        """Exact timing for icons whose fill drains one pixel row at a time"""
         H = BASE if kind in ("white", "bg") else raw.shape[0]
         if H < 12:
             return False
@@ -1278,8 +1187,6 @@ class Engine:
             implied = (now - tr.start) / sp               # the row the running timer says we should be on
             if not tr.fill_ok:
                 if kind == "white":
-                    # the icon pops in with a little zoom, so the first frames can look part-drained:
-                    # for the first second treat it as fresh, then decide from the fullest it looked
                     tr.first_ks = getattr(tr, "first_ks", []) + [k]
                     if now - tr.first_seen < 1.0:
                         km = min(tr.first_ks)
@@ -1288,7 +1195,6 @@ class Engine:
                         tr.fill_prev = None                   # come back here next frame
                         return True
                     kmin = min(tr.first_ks)
-                    # the top 2 rows can't be judged: 2 or less means it's (nearly) full
                     tr.start = tr.first_seen if kmin <= 2 else now - (k - 0.5) * sp
                     tr.estimated = kmin > 2
                 else:
@@ -1296,8 +1202,6 @@ class Engine:
                     tr.estimated = k > 1
                 tr.fill_marks = []
             elif abs(implied - k) > 1.5:
-                # the timer kept running while we couldn't see; one odd first frame must not move it.
-                # Precision: the next frame has to agree. Long buffs: the checks in _fill_soft decide.
                 if kind in ("strict", "white", "bg"):
                     tr.fill_gapcheck = (now, k)
             tr.fill_ok = True
@@ -1313,8 +1217,6 @@ class Engine:
                 tr.fill_marks = []
                 return True
         tp, kp = prev
-        # long buffs: a refill must hold for a second; white icons: a quarter second (a white wall
-        # behind a see-through icon can look like a refill for a frame)
         confirm = {"strict": 0.0, "white": 0.25, "bg": 0.15}.get(kind, 1.0)
         pend = tr.fill_pending
         if pend is not None:
@@ -1326,7 +1228,6 @@ class Engine:
                 if now - tr.start > 1.2:                  # (a refill right after one is the pop animation)
                     self._restart(tr, now, None, 'refresh')
                     tr.ref_due = now                      # (fill timing doesn't need a fresh picture)
-                    # the top row of Precision never reads as filled, so 0 and 1 both mean "just refilled"
                     if kind == "white":
                         tr.start = (p_tp + p_t) / 2
                     else:
@@ -1336,8 +1237,6 @@ class Engine:
             else:
                 return True
         if kind in ("strict", "bg") and pend is None:
-            # safety net: the icon and the timer disagree for a while (a refill was missed because
-            # the see-through part looked filled, or the timer got pushed wrong): trust a steady icon
             implied = (now - tr.start) / sp
             hist = getattr(tr, "fill_odd", [])
             if k <= implied - 3 and (kind != "strict" or _tight_fill(raw, tr.fill_color, k)):
@@ -1370,16 +1269,12 @@ class Engine:
             tr.fill_pending = (now, tp, k)
             return True
         if k == kp + 1 and k >= (4 if kind == "white" else 2) and (kind != "white" or tr.estimated):
-            # clean crossing into row k between tp and now (white icons: only to firm up a guess made
-            # when the app opened mid-buff - their rows don't drain evenly enough to steer a known timer)
             tr.fill_marks = (tr.fill_marks + [(tp + now) / 2 - (k - 0.5) * sp])[-8:]
             tr.start = float(np.median(tr.fill_marks))
             tr.estimated = False
         return True
 
     def _fill_soft(self, tr, now, k, prev, sp):
-        """Long buffs (one row every ~25-30s): every reading is checked against the running timer,
-        so a single odd frame (an overlay, a dimmed icon) can't restart a 20-minute timer."""
         implied = (now - tr.start) / sp                   # rows the running timer says are drained
         tp, kp = prev
         hist = getattr(tr, "fill_odd", [])
@@ -1421,19 +1316,15 @@ class Engine:
             sc = (a & b).sum() / max((a | b).sum(), 1)
             if sc < thr:
                 continue
-            # and some of its own background colour still showing (or a very clear outline)
             if sc < thr + 0.15 and BG_PRED[bid](cell.astype(np.int16)).sum() < 15:
                 continue
             if best is None or sc > best[1]:
                 best = (bid, float(sc), None)
         return best
 
-    # -------------------------------------------------------------- white icons (Haste, Melody)
     def _white_label(self, cell, enabled=None):
-        """Haste / Melody recognised by their symbol (they aren't in the template library)."""
         enabled = self.enabled if enabled is None else enabled
         c = cell
-        # quick reject: these icons always have white background at the bottom while they're up
         bot = c[30:36, 3:13].astype(np.int16)
         if not (((bot.min(axis=2) >= 200) & (bot.max(axis=2) - bot.min(axis=2) < 35)).mean() >= 0.3):
             return None
@@ -1446,13 +1337,10 @@ class Engine:
                 best = (wid, round(m, 2), None)
         return best
 
-    COCONUT_RATE = 5.0      # rows/s: Coconut Haste drains its whole icon in ~2s (19 rows/s), Haste in 20s (1.9 rows/s)
+    COCONUT_RATE = 5.0
 
     def _resolve_runners(self, labels, found, cells, now):
-        """Coconut Haste has the same running-man icon as Haste but only lasts ~2s.
-        Every new running-man icon is watched for ~0.6s: if it drains far too fast it's Coconut Haste
-        and is ignored from then on. Icons only slide left as others expire, so each one is followed
-        by its slot."""
+        """Coconut Haste has the same running-man icon as Haste but only lasts ~2s"""
         W = self.lib.white["haste"]
         free = sorted(i for i, (b, _) in labels.items() if b == "haste")
         if "haste" in found and found["haste"] not in free:
@@ -1498,7 +1386,6 @@ class Engine:
             else:
                 labels[r["slot"]] = ("coconut_haste" if r["kind"] == "coconut" else "haste?", 0.0)
 
-    # -------------------------------------------------------------- main
     def feed(self, band, now):
         events = []
         self.last_band = band
@@ -1511,13 +1398,8 @@ class Engine:
         ckey = (self.sens, len(self.enabled))
         results, todo = {}, []
         for idx, cell in enumerate(cells):
-            # CPU saver: an icon that looks the same as the last time this slot was
-            # recognised keeps its label (re-checked at least every RECHECK seconds)
             thumb = cv2.resize(cell, (10, 10), interpolation=cv2.INTER_AREA).astype(np.int16)
             prev = cache.get(idx)
-            # a drained-a-bit icon (or a buff we don't track) changes its thumbnail slowly; a different
-            # icon sliding into the slot changes it a lot. Unknown icons get the longest leash: most
-            # of a busy bar is buffs Phlox doesn't track, and re-checking them was most of the CPU.
             tol, age = (8.0, 2.0) if (prev is not None and prev[1] is None) else (6.0, self.RECHECK)
             if prev is not None and prev[3] == ckey and now - prev[2] < age and \
                     float(np.abs(thumb - prev[0]).mean()) < tol:
@@ -1552,19 +1434,12 @@ class Engine:
             tr = self.tracks.get(bid)
             if tr is not None:
                 tr.last_cls = now
-        # buffs we already follow but weren't recognised this frame: look for
-        # the same icon near where it was (icons only slide left)
         for bid, tr in self.tracks.items():
             if bid in found or tr.cell is None or tr.slot is None:
                 continue
-            # only for a short while after it was last really recognised: chained "looks like last
-            # frame" matches can otherwise drift onto the game behind the bar (a Brown Bear tile
-            # that lived on a patch of trees). Morph icons barely change, so they get less slack.
             if now - getattr(tr, "last_cls", tr.first_seen) > (2.0 if bid in MORPH_IDS else 20.0):
                 continue
             if bid in WHITE_IDS and bid in self.lib.white:
-                # the background behind these goes see-through, so the last picture won't match:
-                # look for the symbol in the rows that are still white instead
                 bestw = None
                 for j in range(max(0, tr.slot - 2), min(len(cells), tr.slot + 2)):
                     if j in labels and labels[j][0] != bid:
@@ -1573,8 +1448,6 @@ class Engine:
                     if m >= 0.65 and first is not None and (bestw is None or m > bestw[0]):
                         bestw = (m, j)
                 if bestw is None:
-                    # nearly run out: only a thin white strip is left at the bottom of the icon.
-                    # While the timer says it's in its last stretch, that strip keeps it alive.
                     rem = tr.remaining(now)
                     if rem is not None and 0 < rem < 0.45 * (tr.dur or 1):
                         for j in (tr.slot, tr.slot - 1):
@@ -1631,10 +1504,8 @@ class Engine:
             tr.cell = cell
             tr.dur = dur
 
-            # ---- first proper look: fresh pop, or already part-way (app opened mid-buff)?
             if dur and not tr.checked_start and now >= tr.ref_due:
                 tr.checked_start = True
-                # bear morph icons barely change as they drain, so they always count from the pop
                 f0 = 0.0 if (is_morph or bid in ("inspire", "baby_love")) else self._frac(tr, cell)
                 if f0 >= 0.2:
                     tr.start = now - f0 * dur
@@ -1645,9 +1516,7 @@ class Engine:
             elif dur and tr.ref is None and not tr.estimated and now >= tr.ref_due:
                 tr.ref = cell.copy()                      # 100% picture after a restart
 
-            # ---- stack number (3 of the last 5 reads must agree before it changes)
             if bid in STACKED:
-                # the number only needs reading again when the white text pixels change
                 tkey = hash((cell[18:].min(axis=2) > 200).tobytes())
                 sc = getattr(tr, "stack_cache", None)
                 if sc is not None and sc[0] == tkey:
@@ -1674,10 +1543,8 @@ class Engine:
                             tr.start = began
                         tr.stack = cand
 
-            # ---- fill-line timing (Precision): exact, replaces the drain/refresh guesswork below
             fill = bid in FILL_IDS and dur and idx < len(raw_cells) and \
                 self._fill_timer(tr, raw_cells[idx], now, dur, FILL_IDS[bid])
-            # ---- refresh: icon back to 100% colour after time had passed
             if dur and not is_morph and not fill and bid not in WHITE_IDS and tr.checked_start and \
                     (tr.ref is not None or tr.estimated):
                 f = self._frac(tr, cell)
@@ -1685,7 +1552,6 @@ class Engine:
                 fs = float(np.median(tr.frac_hist))
                 expected = (now - tr.start) / dur
                 tr.full_frames = tr.full_frames + 1 if fs <= 0.04 else 0
-                # remember when the icon first looked fresh again, so the restart isn't late
                 if f <= 0.04:
                     if getattr(tr, "fresh_since", None) is None:
                         tr.fresh_since = now
@@ -1696,9 +1562,7 @@ class Engine:
                     self._restart(tr, now, cell, 'refresh')
                     if began is not None and 0 <= now - began <= 1.5:
                         tr.start = began                      # backdate to the first fresh-looking frame
-                elif tr.resume_check:     # only after Roblox was minimised: steady otherwise
-                    # timer and drain disagree (missed refresh, app was minimised...):
-                    # if the icon clearly and steadily says otherwise for ~2.5s, trust the icon
+                elif tr.resume_check:
                     tr.sync_hist = [(t, v) for t, v in tr.sync_hist if now - t <= 2.5] + [(now, f)]
                     vals = np.array([v for _, v in tr.sync_hist])
                     need = 6 if tr.resume_check else 15
@@ -1729,7 +1593,6 @@ class Engine:
         self._update_morph_slots()
         return self.state(now), events
 
-    # -------------------------------------------------------------- calibration recorder (F6)
     def start_rec(self, folder):
         os.makedirs(folder, exist_ok=True)
         self.rec = {"dir": folder, "t0": None, "log": open(os.path.join(folder, "log.csv"), "w"), "dirs": set()}
@@ -1757,7 +1620,6 @@ class Engine:
         return name
 
     def _record(self, now, found, raw_cells):
-        """F6: save every tracked buff icon exactly as captured (lossless PNG) each frame, plus what we thought."""
         R = self.rec
         t = self._rec_t(now)
         g = self.grid or (0, 0, 0, 0)
@@ -1773,7 +1635,6 @@ class Engine:
         R["log"].flush()
 
     def _record_bottom(self, now, band):
-        """F6: the ability tokens (X-Flame, Scorching Star) with a little room around them."""
         R = self.rec
         t = self._rec_t(now)
         A = self.abilities
@@ -1798,7 +1659,7 @@ class Engine:
             self._record_bottom(now, band)
 
     def hold(self, now):
-        """Roblox is minimised: keep every timer counting down, nothing can be seen."""
+        """Roblox is minimised: keep every timer counting down, nothing can be seen"""
         events = []
         for bid, tr in list(self.tracks.items()):
             rem = tr.remaining(now)
@@ -1817,7 +1678,7 @@ class Engine:
         return self.state(now), events
 
     def _housekeep(self, now, events):
-        if len(self.log) > 600:                       # only the last 40 go into a report: don't grow forever
+        if len(self.log) > 600:
             del self.log[:-300]
         # ---- expire / warnings
         for bid, tr in list(self.tracks.items()):
@@ -1886,8 +1747,7 @@ BUF_BY_ID = {b["id"]: b for b in BUFFS}
 
 
 def evaluate_lineup(st, cfg):
-    """st: engine state dict. cfg: lineup settings.
-    Returns dict(ready, met, total, valid_for, parts=[(name, ok, detail)])."""
+    """st: engine state dict"""
     parts = []
     limits = []
 

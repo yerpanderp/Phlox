@@ -1,12 +1,4 @@
-"""Colour themes for the menu and the tiles.  Made by: YerpandDerp and Wynox
-
-Every theme sets the same keys:
-  menu:  bg frame panel card accent accent_hi on_accent text muted dim good warn
-         active_bg active_fg active_hover off_bg off_hover input input_line pause_bg
-         title_bg title_fg menu_bg  motif motif_color
-  tiles: t_bg t_bg_off t_border t_border_off t_bar t_bar_bg t_warn t_text t_name
-         t_name_off t_grey t_stroke t_badge t_badge_fg t_head t_head_fg
-"""
+"""Colour themes for the menu and the tiles"""
 
 
 def _hx(c):
@@ -15,7 +7,6 @@ def _hx(c):
 
 def _make(**k):
     t = dict(k)
-    # tile colours default to the menu colours if a theme doesn't set them
     t.setdefault("t_bar", t["accent"])
     t.setdefault("t_border", t["accent"])
     t.setdefault("t_badge", t["accent"])
@@ -104,8 +95,6 @@ THEMES = {
 }
 
 
-
-# ------------------------------------------------------------- more themes, built from a few base colours
 def _rgb(h):
     h = h.lstrip("#")
     return tuple(int(h[i:i + 2], 16) for i in (0, 2, 4))
@@ -118,7 +107,6 @@ def _mixh(a, b, t):
 
 def _quick(bg, panel, card, accent, accent_hi, text, muted, dim, motif, motif_color,
            on_accent="#ffffff", good="#5be37d", warn="#ffd640", bar=None, light=False):
-    """A full theme from its main colours (menu + tiles), so every theme stays consistent."""
     dark = "#000000"
     tile_bg = _mixh(card, bg, 0.35)
     return _make(
@@ -182,9 +170,7 @@ def tile_colors(t):
     return {k: rgb(t[k]) for k in keys}
 
 
-# ------------------------------------------------------------- little motifs
 def draw_motif(cv, kind, x, y, s, color):
-    """Small decorations for the title bar (drawn shapes, so no special fonts needed)."""
     import math
     if kind == "snow":
         for a in range(3):
@@ -222,7 +208,6 @@ def draw_motif(cv, kind, x, y, s, color):
                           fill=color, outline="")
 
 
-# ------------------------------------------------------------- the simple themes picked in Settings (V1.4)
 THEMES.update({
     "Red": THEMES["Classic Red"],
     "Green": _quick("#07120b", "#0d1d13", "#14291b", "#25b552", "#45d873", "#ffffff", "#b8d9c2", "#5f8a6c",
@@ -248,5 +233,5 @@ THEME_NAMES = list(THEMES)
 
 
 def picker_name(name):
-    """The Settings theme a saved name belongs to (old themes fall back to Red)."""
+    """The Settings theme a saved name belongs to (old themes fall back to Red)"""
     return name if name in PICKER else "Red"
