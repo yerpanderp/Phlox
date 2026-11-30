@@ -1,0 +1,14 @@
+Phlox - Bee Swarm Simulator boost tracker
+Copyright (C) 2026 YerpandDerp and Wynox
+
+The source code in this repository is licensed under the GNU General Public License v3
+(see LICENSE).
+
+The name "Phlox" and the Phlox logos (assets/icons/phlox_logo.png, assets/icons/phlox_flower.png,
+assets/Phlox.ico) are not covered by that license. You may not use them for a modified or
+redistributed version. Forks must use their own name and logo.
+
+Bee Swarm Simulator, its artwork and buff icons are the property of Onett. The cropped icons in
+assets/templates, assets/masks, assets/abilities, assets/white, assets/symbols and assets/icons
+are included only so the program can recognise buffs on screen. They are not licensed by this
+project. Phlox is not affiliated with Onett or Roblox Corporation.
