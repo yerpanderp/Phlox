@@ -1,0 +1,25 @@
+# build output
+build/
+dist/
+release/
+_internal/
+Phlox.exe
+*.spec
+
+# python
+__pycache__/
+*.pyc
+.venv/
+venv/
+
+# things Phlox writes next to itself
+reports/
+recordings/
+settings.json
+
+# editors / OS
+.vscode/
+.idea/
+Thumbs.db
+desktop.ini
+.DS_Store
