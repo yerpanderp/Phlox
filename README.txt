@@ -1,4 +1,4 @@
-PHLOX  V1.4
+PHLOX  V1.4.1
 Made by: YerpandDerp and Wynox
 =================================================
 
@@ -127,6 +127,26 @@ IF SOMETHING ISN'T DETECTED
   read. 6-8 is still accurate and uses less CPU; 10 is the default.
   Unticking X-Flame and Scorching Star also skips reading the bottom of
   the screen.
+
+NEW IN V1.4.1
+- Tiles snap together: turn an indicator off and the rest close the gap
+  (Custom layout too). New "Tidy up" button on the Layout tab and in Edit
+  layout snaps everything back into a neat grid.
+- Indicator size now goes down to 20px.
+- Adaptive scanning (Settings > Detection, on by default): scans slower
+  when nothing is changing, full speed when a buff is running low.
+- Loading a preset puts your tiles straight back where that preset had
+  them.
+- Quick tour the first time Phlox opens (skippable, replay it from
+  Settings).
+- Fewer false "melody" / "baby love" calls: a buff has to look low for a
+  moment before Phlox says it.
+- Fixed tiles staying grey even though your buffs are on screen: Phlox
+  could lock onto the wrong spot for the buff bar and never look again.
+  Now it re-checks and fixes itself within a few seconds.
+- "Can't see your buff icons" now tells you if Phlox only sees a black
+  screen (fullscreen Roblox).
+- Fixed a small dark box showing on the Lineup tab while typing.
 
 NEW IN V1.4
 - New menu: Phlox logo, side tabs (Home | Indicators, Lineup | Layout |

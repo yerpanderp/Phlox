@@ -16,7 +16,7 @@ import numpy as np
 import cv2
 cv2.setNumThreads(1)
 import tkinter as tk
-import tkinter.font  # noqa: F401
+import tkinter.font
 from PIL import Image, ImageTk, ImageDraw, ImageColor
 import mss
 
@@ -26,11 +26,11 @@ from overlay_render import Renderer, KEY, flatten_on_key, smiley_banner
 from macro import BoostMacro, roblox_active
 
 APP_NAME = "Phlox"
-VERSION = "V1.4"
+VERSION = "V1.4.1"
 CREDIT = "Made by: YerpandDerp and Wynox"
 WATERMARK = CREDIT
 MAX_FPS = 15
-MENU_W, MENU_H = 720, 500     # the menu has one fixed size
+MENU_W, MENU_H = 720, 500
 MIN_W, MIN_H = MENU_W, MENU_H
 
 if getattr(sys, "frozen", False):
@@ -54,7 +54,6 @@ MOTIF_COLOR = "#ff6a6f"
 
 
 def _mix(a, b, t):
-    """Blend two #rrggbb colours (t=0 -> a, t=1 -> b)."""
     a, b = a.lstrip("#"), b.lstrip("#")
     ca = [int(a[i:i + 2], 16) for i in (0, 2, 4)]
     cb = [int(b[i:i + 2], 16) for i in (0, 2, 4)]
@@ -69,7 +68,7 @@ def apply_theme(name):
     C_BG, C_FRAME, C_PANEL, C_CARD = t["bg"], t["frame"], t["panel"], t["card"]
     C_ROWLINE = t["card"]
     C_RED, C_RED_HI, C_ON = t["accent"], t["accent_hi"], t["on_accent"]
-    C_WHITE, C_MUTED, C_DIM = t["text"], t["muted"], t["dim"]           # C_WHITE = normal text colour
+    C_WHITE, C_MUTED, C_DIM = t["text"], t["muted"], t["dim"]
     C_GREEN, C_YELLOW = t["good"], t["warn"]
     C_ACT_BG, C_ACT_FG, C_ACT_HOV = t["active_bg"], t["active_fg"], t["active_hover"]
     C_OFF_BG, C_OFF_HOV = t["off_bg"], t["off_hover"]
@@ -77,7 +76,7 @@ def apply_theme(name):
     C_TITLE_BG, C_TITLE_FG, C_MENU_BG = t["title_bg"], t["title_fg"], t["menu_bg"]
     MOTIF, MOTIF_COLOR = t["motif"], t["motif_color"]
     global C_LINE
-    C_LINE = _mix(t["card"], t["text"], 0.12)              # hairline borders / dividers
+    C_LINE = _mix(t["card"], t["text"], 0.12)
 
 
 apply_theme("Classic Red")
@@ -91,7 +90,7 @@ def load_fonts():
     for f in os.listdir(fdir):
         if f.lower().endswith(".ttf"):
             try:
-                gdi32.AddFontResourceExW(os.path.join(fdir, f), 0x10, 0)   # FR_PRIVATE
+                gdi32.AddFontResourceExW(os.path.join(fdir, f), 0x10, 0)
             except Exception:
                 pass
 
@@ -102,27 +101,29 @@ DEFAULTS = dict(
     voice_master=True,
     voice_away=False,
     auto_update=True,
+    adaptive_scan=True,
+    tour_done=False,
     voice={**{b["id"]: b["id"] not in ("inspire", "baby_love", "pink_petal") for b in BUFFS if b["voice"]},
            **{m["id"]: True for m in MORPHS}},
     capture="window",
     monitor=1,
     resolution="Auto",
-    icon_px=0,                 # 0 = auto
+    icon_px=0,
     strictness=0.0,
     fps=10,
     tile_style="classic",
-    show_timer=True,           # seconds-left text under each indicator
+    show_timer=True,
     grey_inactive=True,
-    show_credit=True,          # credit line under the indicators
+    show_credit=True,
     hide_away=True,
-    keep_pressing=False,       # hotbar keeps pressing keys when you leave Roblox
+    keep_pressing=False,
     buff_order=[],
     presets=dict(names=["Preset 1"], data={}, current="Preset 1"),
-    win=None,                  # menu position/size [x, y, w, h], remembered
+    win=None,
     tile=72,
     cols=2,
-    off_x=24,                  # distance from the right edge of the monitor
-    off_y=0,                   # shift up/down from the vertical middle
+    off_x=24,
+    off_y=0,
     opacity=95,
     show_names=True,
     theme="Red",
@@ -140,8 +141,8 @@ DEFAULTS = dict(
     durations=dict(precision=60, inspire=5, baby_love=30, red_petal=7.5, pink_petal=7.5, field_boost=900,
                    super_smoothie=1200, bear_morph=30, haste=20, melody=30, focus=20, red_boost=15),
     warn_at={b["id"]: b["warn"] for b in BUFFS if b["voice"] and b["kind"] == "timer" and b["warn"]},
-    morph_tiles=3,             # how many bear morph indicators to show (1-3)
-    show_tiles=True,           # Hide / Show indicators
+    morph_tiles=3,
+    show_tiles=True,
     layout=dict(mode="auto", pos={}, size={}, snap=True),
 )
 RESOLUTIONS = ["Auto", "1280x720", "1366x768", "1600x900", "1920x1080", "2560x1440", "3840x2160"]
@@ -213,6 +214,37 @@ HWND_TOPMOST = -1
 SWP_NOMOVE, SWP_NOSIZE, SWP_NOACTIVATE = 0x0002, 0x0001, 0x0010
 
 
+def reading_order(pos, dims):
+    keys = sorted(pos, key=lambda k: (pos[k][1], pos[k][0]))
+    rows, cur, top = [], [], None
+    for k in keys:
+        h = dims[k][1]
+        if top is None or pos[k][1] > top + h / 2:
+            if cur:
+                rows.append(cur)
+            cur, top = [], pos[k][1]
+        cur.append(k)
+    if cur:
+        rows.append(cur)
+    return [k for r in rows for k in sorted(r, key=lambda k: pos[k][0])], (max(len(r) for r in rows) if rows else 1)
+
+
+def tidy_positions(pos, dims, gap, cols=None):
+    if not pos:
+        return {}
+    order, first_row = reading_order(pos, dims)
+    cols = max(1, min(cols or first_row, len(order)))
+    tw = max(d[0] for d in dims.values())
+    th = max(d[1] for d in dims.values())
+    x0 = max(pos[k][0] + dims[k][0] for k in pos) - (cols * tw + (cols - 1) * gap)
+    y0 = min(p[1] for p in pos.values())
+    out = {}
+    for i, k in enumerate(order):
+        r, c = divmod(i, cols)
+        out[k] = (x0 + c * (tw + gap), y0 + r * (th + gap))
+    return out
+
+
 def make_click_through(widget):
     hwnd = user32.GetParent(widget.winfo_id()) or widget.winfo_id()
     style = user32.GetWindowLongW(hwnd, GWL_EXSTYLE)
@@ -245,7 +277,7 @@ class _BMI(ctypes.Structure):
 class LayeredPainter:
     def __init__(self):
         vp = ctypes.c_void_p
-        self.u = ctypes.WinDLL("user32")          # own handles so argtypes don't affect other calls
+        self.u = ctypes.WinDLL("user32")
         self.g = ctypes.WinDLL("gdi32")
         self.u.GetDC.restype = vp
         self.u.GetDC.argtypes = [vp]
@@ -285,7 +317,7 @@ class LayeredPainter:
         bmi = _BMI()
         bmi.bmiHeader.biSize = ctypes.sizeof(_BIH)
         bmi.bmiHeader.biWidth = w
-        bmi.bmiHeader.biHeight = -h                      # top-down
+        bmi.bmiHeader.biHeight = -h
         bmi.bmiHeader.biPlanes = 1
         bmi.bmiHeader.biBitCount = 32
         bits = ctypes.c_void_p()
@@ -294,7 +326,7 @@ class LayeredPainter:
         if hbmp and bits.value:
             ctypes.memmove(bits.value, bgra.ctypes.data, w * h * 4)
             old = self.g.SelectObject(mem, hbmp)
-            blend = _BLEND(0, 0, max(0 if keep else 30, min(255, int(opacity))), 1)   # AC_SRC_OVER, AC_SRC_ALPHA
+            blend = _BLEND(0, 0, max(0 if keep else 30, min(255, int(opacity))), 1)
             ok = self.u.UpdateLayeredWindow(hwnd, screen, ctypes.byref(wt.POINT(x, y)), ctypes.byref(wt.SIZE(w, h)),
                                             mem, ctypes.byref(wt.POINT(0, 0)), 0, ctypes.byref(blend), 2)
             self.g.SelectObject(mem, old)
@@ -305,7 +337,6 @@ class LayeredPainter:
 
 
 class Voice(threading.Thread):
-    """Speaks queued lines one after another with the built-in Windows voice."""
 
     def __init__(self):
         super().__init__(daemon=True)
@@ -314,7 +345,7 @@ class Voice(threading.Thread):
         self.ok = True
 
     def say(self, text):
-        if self.q.qsize() > 5:        # never build up a long backlog
+        if self.q.qsize() > 5:
             try:
                 self.q.get_nowait()
             except queue.Empty:
@@ -374,8 +405,8 @@ class HotkeyThread(threading.Thread):
     def run(self):
         self.tid = ctypes.windll.kernel32.GetCurrentThreadId()
         self.ok = bool(user32.RegisterHotKey(None, 1, self.mods | MOD_NOREPEAT, self.vk))
-        user32.RegisterHotKey(None, 2, MOD_NOREPEAT, VK_F4)      # F4: save a report (for testers / bug reports)
-        user32.RegisterHotKey(None, 4, MOD_NOREPEAT, VK_F6)      # F6: Precision calibration recording
+        user32.RegisterHotKey(None, 2, MOD_NOREPEAT, VK_F4)
+        user32.RegisterHotKey(None, 4, MOD_NOREPEAT, VK_F6)
         if self.macro_vk:
             self.macro_ok = bool(user32.RegisterHotKey(None, 3, self.macro_mods | MOD_NOREPEAT, self.macro_vk))
         msg = wt.MSG()
@@ -411,14 +442,13 @@ def keysym_to_vk(keysym):
 
 
 def _fg_rect():
-    """Screen rectangle of the window you're in (None if it can't be read)."""
     try:
         h = user32.GetForegroundWindow()
         if not h:
             return None
         cls = ctypes.create_unicode_buffer(64)
         user32.GetClassNameW(h, cls, 64)
-        if cls.value in ("Progman", "WorkerW", "Shell_TrayWnd"):   # the desktop / taskbar never cover Roblox
+        if cls.value in ("Progman", "WorkerW", "Shell_TrayWnd"):
             return None
         r = wt.RECT()
         if not user32.GetWindowRect(h, ctypes.byref(r)):
@@ -429,7 +459,6 @@ def _fg_rect():
 
 
 def _covers(reg):
-    """True when the window you're in sits over the part of Roblox Phlox reads"""
     fr = _fg_rect()
     if fr is None:
         return False
@@ -439,7 +468,6 @@ def _covers(reg):
 
 
 def phlox_active():
-    """True when one of Phlox's own windows is the one you're in."""
     try:
         h = user32.GetForegroundWindow()
         pid = wt.DWORD()
@@ -525,6 +553,7 @@ class Scanner(threading.Thread):
         with mss.mss() as sct:
             while not self.stop_evt.is_set():
                 t0 = time.perf_counter()
+                st = None
                 app = self.app
                 if not app.tracking:
                     time.sleep(0.1)
@@ -544,7 +573,7 @@ class Scanner(threading.Thread):
                     else:
                         now = time.monotonic()
                         img = self._grab_band(sct, reg, e, now)
-                        if self.bottom is not None and e.abilities.want:   # no ability ticked: skip that capture
+                        if self.bottom is not None and e.abilities.want:
                             bot = np.asarray(sct.grab(self.bottom))[:, :, :3]
                             e.feed_bottom(np.ascontiguousarray(bot), now)
                         st, ev = e.feed(img, now)
@@ -553,10 +582,38 @@ class Scanner(threading.Thread):
                     traceback.print_exc()
                     time.sleep(0.5)
                 dt = time.perf_counter() - t0
-                time.sleep(max(0.0, 1.0 / max(2, int(self.app.s["fps"])) - dt))
+                time.sleep(max(0.0, 1.0 / self._rate(st) - dt))
+
+    def _rate(self, st):
+        full = max(2, int(self.app.s["fps"]))
+        if not self.app.s.get("adaptive_scan", True):
+            return full
+        idle = max(3, int(round(full / 2.5)))
+        if self.away or self.minimized or not isinstance(st, dict):
+            return idle
+        now = time.monotonic()
+        sig = tuple(sorted((k, v.get("stack")) for k, v in st.items()
+                           if isinstance(v, dict) and k[0] != "_"))
+        if sig != getattr(self, "_sig", None):
+            self._sig, self._calm_since = sig, now
+        if now - self._calm_since < 3.0 or self.engine.grid_hits < 3:
+            return full
+        warn_at = self.app.s.get("warn_at", {})
+        for k, v in st.items():
+            if not isinstance(v, dict) or k[0] == "_":
+                continue
+            rem = v.get("remaining")
+            if rem is not None:
+                b = BUF_BY_ID.get(k)
+                wa = warn_at.get(k, b["warn"] if b else None) or 5
+                if rem <= float(wa) + 3:
+                    return full
+            if v.get("cooldown") is not None and v["cooldown"] <= 3:
+                return full
+        return idle
 
 
-_AA_SS = 4                       # supersampling factor for smooth shapes
+_AA_SS = 4
 _AA_CACHE = {}
 
 
@@ -654,7 +711,7 @@ class Pill(tk.Canvas):
     def draw(self):
         self.delete("all")
         bg, fg, hv = self.colors
-        d = 1 if self._down else 0                       # pressed: shrink by a pixel
+        d = 1 if self._down else 0
         round_rect(self, 1 + d, 1 + d, self.w - 2 - d, self.h - 2 - d, (self.h - 3) // 2,
                    fill=hv if self._hover else bg, outline="")
         self.create_text(self.w // 2, self.h // 2 + d, text=self.text, fill=fg, font=self.fnt)
@@ -698,7 +755,6 @@ def ui_icon(name, size, color):
 
 
 class RoundCard(tk.Canvas):
-    """A card with smooth rounded corners and a 1px border"""
 
     def __init__(self, master, fill=None, outline=None, bg=None, r=10, width=1):
         self.fill = C_CARD if fill is None else fill
@@ -759,7 +815,6 @@ class RoundCard(tk.Canvas):
 
 
 class Check(tk.Canvas):
-    """On/off switch that slides (iOS / Discord style)"""
 
     def __init__(self, master, value=True, command=None, size=26, parent_bg=None):
         parent_bg = C_CARD if parent_bg is None else parent_bg
@@ -767,7 +822,7 @@ class Check(tk.Canvas):
         self.wd = int(size * 1.8)
         super().__init__(master, width=self.wd, height=size, bg=parent_bg, highlightthickness=0, cursor="hand2")
         self.v, self.cmd = value, command
-        self.pos = 1.0 if value else 0.0                 # knob position 0..1 (animated)
+        self.pos = 1.0 if value else 0.0
         self._hover = False
         self._anim = None
         self.draw()
@@ -835,9 +890,9 @@ class Slider(tk.Frame):
         self.enabled = True
         self._bg = bg
         self._entry = None
-        self.val_lbl.config(cursor="xterm")                 # click the number to type an exact value
+        self.val_lbl.config(cursor="xterm")
         self.val_lbl.bind("<Button-1>", self._edit)
-        self.cv.bind("<Configure>", lambda e: self._draw() if e.width > 30 else None)   # (minimised: skip)
+        self.cv.bind("<Configure>", lambda e: self._draw() if e.width > 30 else None)
         self.cv.bind("<Enter>", lambda e: self._set_hover(True))
         self.cv.bind("<Leave>", lambda e: self._set_hover(False))
         self.cv.bind("<ButtonPress-1>", self._press)
@@ -845,7 +900,6 @@ class Slider(tk.Frame):
         self.cv.bind("<ButtonRelease-1>", self._up)
 
     def _edit(self, _e=None):
-        """Type an exact value (e.g. 125 or 40%) instead of dragging."""
         if not self.enabled or self._entry is not None:
             return
         try:
@@ -898,7 +952,7 @@ class Slider(tk.Frame):
 
     def _geom(self):
         w = max(40, self.cv.winfo_width())
-        return 10, w - 10                                # track ends (room for the knob)
+        return 10, w - 10
 
     def _draw(self):
         cv = self.cv
@@ -917,7 +971,6 @@ class Slider(tk.Frame):
                 outline=acc, width=2)
 
     def set_enabled(self, on):
-        """Greyed out and can't be dragged when off."""
         self.enabled = bool(on)
         self.cv.config(cursor="hand2" if on else "arrow")
         for w in [self] + list(self.winfo_children()):
@@ -963,14 +1016,12 @@ class Slider(tk.Frame):
         self._draw()
 
     def set_value(self, v):
-        """Move the knob from code (no callback)."""
         self.value = self._snap(float(v))
         self.val_lbl.config(text=self.fmt.format(self._out(self.value)))
         self._draw()
 
 
 class Dropdown(tk.Frame):
-    """Rounded picker: click it for a list of options."""
 
     def __init__(self, master, label, options, value, command, bg=None):
         bg = C_CARD if bg is None else bg
@@ -1068,7 +1119,7 @@ class LayoutEditor:
         self.tw, self.th = Renderer.tile_size(self.S, self.show_name)
         self.keys = app.tile_keys()
         saved = app.tile_sizes() if s["layout"].get("mode") == "custom" else {}
-        self.size = {k: saved.get(k, self.S) for k in self.keys}          # each indicator's own size
+        self.size = {k: saved.get(k, self.S) for k in self.keys}
         raw = app.layout_positions(self.keys)
         self.pos = {k: list(self._clamp(*v, k=k)) for k, v in raw.items()}
         if any(list(v) != self.pos[k] for k, v in raw.items()):
@@ -1083,7 +1134,7 @@ class LayoutEditor:
         w.geometry("%dx%d+%d+%d" % (self.mw, self.mh, self.mx, self.my))
         w.attributes("-topmost", True)
         try:
-            w.attributes("-alpha", 0.9)                   # the game stays visible underneath
+            w.attributes("-alpha", 0.9)
         except Exception:
             pass
         cv = tk.Canvas(w, bg="#0c0c12", highlightthickness=0, width=self.mw, height=self.mh)
@@ -1108,7 +1159,7 @@ class LayoutEditor:
         cv.tag_bind("handle", "<Enter>", lambda e: cv.config(cursor="size_nw_se"))
         cv.tag_bind("handle", "<Leave>", lambda e: cv.config(cursor="arrow"))
         cv.bind("<MouseWheel>", self._wheel)
-        cv.bind("<Button-4>", lambda e: self._wheel(e, 120))      # (Linux test runs)
+        cv.bind("<Button-4>", lambda e: self._wheel(e, 120))
         cv.bind("<Button-5>", lambda e: self._wheel(e, -120))
         cv.tag_bind("tile", "<ButtonPress-1>", self._press)
         cv.tag_bind("tile", "<B1-Motion>", self._move)
@@ -1201,7 +1252,7 @@ class LayoutEditor:
         if not d or not d.get("handle"):
             return
         tw0, _ = Renderer.tile_size(d["s0"], self.show_name)
-        grow = ((e.x - d["x0"]) + (e.y - d["y0"])) / 2.0      # diagonal drag
+        grow = ((e.x - d["x0"]) + (e.y - d["y0"])) / 2.0
         self._resize(d["key"], d["s0"] * (tw0 + grow) / max(1, tw0))
 
     def _snap(self, v):
@@ -1218,7 +1269,7 @@ class LayoutEditor:
         if k is None or (self.drag and self.drag.get("handle")):
             return
         self.sel = k
-        group = bool(e.state & 0x0001)                    # Shift held: move them all
+        group = bool(e.state & 0x0001)
         self.drag = dict(key=k, x0=e.x, y0=e.y, group=group,
                          start={kk: tuple(v) for kk, v in self.pos.items()})
         self.cv.tag_raise("t_" + k)
@@ -1263,7 +1314,7 @@ class LayoutEditor:
     def _arrange(self, cols):
         if not self.keys:
             return
-        gap = max(6, self.S // 10)
+        gap = max(3, self.S // 10)
         self.tw = max(self._dim(k)[0] for k in self.keys)
         self.th = max(self._dim(k)[1] for k in self.keys)
         x0 = min(p[0] for p in self.pos.values())
@@ -1280,7 +1331,7 @@ class LayoutEditor:
         self._mark_sel()
 
     def _fit(self):
-        gap = max(6, self.S // 10)
+        gap = max(3, self.S // 10)
         self.tw = max([self._dim(k)[0] for k in self.keys] or [self.tw])
         self.th = max([self._dim(k)[1] for k in self.keys] or [self.th])
         n = len(self.keys)
@@ -1292,6 +1343,16 @@ class LayoutEditor:
         for i, k in enumerate(self.keys):
             r, c = divmod(i, cols)
             self.pos[k] = list(self._clamp(x0 + c * (self.tw + gap), y0 + r * (self.th + gap), k=k))
+
+    def tidy(self):
+        if not self.keys:
+            return
+        dims = {k: self._dim(k) for k in self.keys}
+        new = tidy_positions({k: tuple(self.pos[k]) for k in self.keys}, dims, max(3, self.S // 10))
+        for k, (x, y) in new.items():
+            self.pos[k] = list(self._clamp(x, y, k=k))
+            self._place(k)
+        self._mark_sel()
 
     def column(self):
         self._arrange(1)
@@ -1323,7 +1384,8 @@ class LayoutEditor:
         tk.Label(bar, text="Edit layout", bg=C_PANEL, fg=C_WHITE, font=(FONT_BODY, 11, "bold")).pack(side="left")
         tk.Label(bar, text="drag to move · scroll or drag the corner to resize · Shift+drag moves all", bg=C_PANEL, fg=C_DIM,
                  font=(FONT_BODY, 8)).pack(side="left", padx=(8, 14))
-        for text, cmd in (("Column", self.column), ("Row", self.row), ("Grid", self.grid), ("Reset", self.reset)):
+        for text, cmd in (("Tidy up", self.tidy), ("Column", self.column), ("Row", self.row), ("Grid", self.grid),
+                          ("Reset", self.reset)):
             Pill(bar, text, command=cmd, h=30, bg=C_CARD, fg=C_WHITE, hover=_mix(C_CARD, C_WHITE, 0.12),
                  parent_bg=C_PANEL, font=(FONT_BODY, 9, "bold")).pack(side="left", padx=2)
         self.snap_pill = Pill(bar, "Snap: on" if self.snap else "Snap: off", command=self.toggle_snap, w=92, h=30,
@@ -1348,7 +1410,7 @@ class LayoutEditor:
         sizes = dict(L.get("size") or {})
         for k, v in self.size.items():
             if v == self.S:
-                sizes.pop(k, None)                         # same as the Size slider: follows it
+                sizes.pop(k, None)
             else:
                 sizes[k] = int(v)
         L["size"] = sizes
@@ -1377,7 +1439,7 @@ class App:
     def __init__(self):
         load_fonts()
         self.s = load_settings()
-        self.enabled = {b["id"]: True for b in BUFFS}          # ticks reset every launch
+        self.enabled = {b["id"]: True for b in BUFFS}
         self.enabled.update({m["id"]: True for m in MORPHS})
         self.s["fps"] = max(4, min(MAX_FPS, int(self.s.get("fps", 10))))
         self.s["morph_tiles"] = max(1, min(MAX_MORPH_TILES, int(self.s.get("morph_tiles", 3))))
@@ -1388,7 +1450,7 @@ class App:
             lay["size"] = {k: v for k, v in (lay.get("size") or {}).items() if k not in old_morphs}
         Renderer.STYLE = self.s.get("tile_style", "classic") if self.s.get("tile_style") in ("classic", "ring", "square") else "classic"
         Renderer.SHOW_TIMER = bool(self.s.get("show_timer", True))
-        self.tracking = True                            # Phlox always starts tracking when it opens
+        self.tracking = True
         self.q = queue.Queue()
         self.state = {}
         self.debug = []
@@ -1413,7 +1475,7 @@ class App:
         else:
             self.root.geometry("%dx%d+120+60" % (MENU_W, MENU_H))
         self.root.resizable(False, False)
-        self.root.overrideredirect(True)                  # our own themed title bar
+        self.root.overrideredirect(True)
         self.root.bind("<Map>", self._on_map)
         self.root.after(30, self._fix_taskbar)
         try:
@@ -1460,6 +1522,9 @@ class App:
         self.root.protocol("WM_DELETE_WINDOW", self.quit)
         self.root.after(50, self._tick)
         self.root.after(500, self._blink)
+        self._tour_step = None
+        if not self.s.get("tour_done"):
+            self.root.after(700, self.start_tour)
 
     def enabled_ids(self):
         return [k for k, v in self.enabled.items() if v]
@@ -1506,7 +1571,7 @@ class App:
         if size <= 48:
             from PIL import ImageFilter
             im = im.filter(ImageFilter.UnsharpMask(radius=0.6, percent=60, threshold=0))
-        if bg is not None:                                   # faint watermark: blended into the background
+        if bg is not None:
             base = Image.new("RGBA", im.size, ImageColor.getrgb(bg) + (255,))
             a = im.getchannel("A").point(lambda v: int(v * alpha))
             im.putalpha(a)
@@ -1516,7 +1581,7 @@ class App:
 
     def _build_menu(self, tab="Home"):
         self._decor_refs = []
-        self.root.configure(bg=C_LINE)                                   # 1px hairline round the window
+        self.root.configure(bg=C_LINE)
         self.shell = tk.Frame(self.root, bg=C_PANEL)
         self.shell.pack(fill="both", expand=True, padx=1, pady=1)
         r = self.shell
@@ -1613,12 +1678,11 @@ class App:
         return h
 
     def _row(self, box, last=False, h=34):
-        """One line inside a card; a hairline goes under every row but the last."""
         outer = tk.Frame(box, bg=C_CARD)
         outer.pack(fill="x")
         r = tk.Frame(outer, bg=C_CARD, padx=12)
         r.pack(fill="x")
-        tk.Frame(r, bg=C_CARD, height=h, width=1).pack(side="left")      # minimum row height
+        tk.Frame(r, bg=C_CARD, height=h, width=1).pack(side="left")
         if not last:
             tk.Frame(outer, bg=_mix(C_CARD, C_LINE, 0.7), height=1).pack(fill="x", padx=8)
         r.bind("<Enter>", lambda e, w=r: self._row_hover(w, True), add="+")
@@ -1628,7 +1692,6 @@ class App:
     C_ROW_HOVER = None
 
     def _row_hover(self, r, on):
-        """A slight highlight on the row under the mouse."""
         hov = _mix(C_CARD, C_WHITE, 0.045)
         if getattr(r, "_hov", False) == on:
             return
@@ -1682,7 +1745,6 @@ class App:
         return ent, var
 
     def _seg(self, parent, options, value, command, bg=None, w=None):
-        """Segmented buttons (1 2 3 ... / Auto Custom / Classic Ring ...)."""
         bg = C_CARD if bg is None else bg
         f = (FONT_BODY, 9, "bold")
         fnt = tk.font.Font(font=f)
@@ -1718,7 +1780,6 @@ class App:
         return cv
 
     def _tick_box(self, parent, value, command, bg=None):
-        """Small square tick (Indicators / Hotbar rows)."""
         bg = C_CARD if bg is None else bg
         cv = tk.Canvas(parent, width=20, height=20, bg=bg, highlightthickness=0, cursor="hand2")
         state = {"v": bool(value)}
@@ -1783,13 +1844,11 @@ class App:
             bar.create_text(nx, 21, text=VERSION, anchor="w", fill=C_RED_HI, font=(FONT_BODY, 8, "bold"))
             bar.create_text(50, 36, text=CREDIT, anchor="w", fill=C_DIM, font=(FONT_BODY, 8))
             bar.create_line(0, 49, w, 49, fill=C_LINE)
-            # live status dots
             x = w - 250
             for tag, label in (("dot_track", "Track"), ("dot_macro", "Macro")):
                 bar.create_oval(x, 21, x + 8, 29, fill=C_DIM, outline="", tags=tag)
                 bar.create_text(x + 12, 25, text=label, anchor="w", fill=C_DIM, font=(FONT_BODY, 8))
                 x += 58
-            # pin (keep on top), minimise, close
             self._tb_imgs = []
             for tag, cx in (("pin", w - 110), ("min", w - 72), ("close", w - 30)):
                 bar.create_rectangle(cx - 17, 9, cx + 17, 41, fill=C_TITLE_BG, outline="", tags=(tag, tag + "bg"))
@@ -1860,20 +1919,19 @@ class App:
             pass
 
     def _fix_taskbar(self):
-        """A borderless window still gets a taskbar button."""
         try:
             hwnd = user32.GetParent(self.root.winfo_id())
             style = user32.GetWindowLongW(hwnd, GWL_EXSTYLE)
-            style = (style & ~WS_EX_TOOLWINDOW) | 0x00040000      # WS_EX_APPWINDOW
+            style = (style & ~WS_EX_TOOLWINDOW) | 0x00040000
             user32.SetWindowLongW(hwnd, GWL_EXSTYLE, style)
-            ws = user32.GetWindowLongW(hwnd, -16)                   # GWL_STYLE
-            user32.SetWindowLongW(hwnd, -16, ws | 0x00020000)      # WS_MINIMIZEBOX: taskbar click minimises/restores
+            ws = user32.GetWindowLongW(hwnd, -16)
+            user32.SetWindowLongW(hwnd, -16, ws | 0x00020000)
             self.root.withdraw()
             self.root.after(10, self._show_focused)
         except Exception:
             pass
 
-    EDGE_R = 12                # corner radius of the menu window
+    EDGE_R = 12
 
     def _build_edge(self):
         self.edge = None
@@ -1884,7 +1942,7 @@ class App:
         e = tk.Toplevel(self.root)
         e.overrideredirect(True)
         e.configure(bg="#010101")
-        e.geometry("1x1+-200+-200")                 # never flashes a black box before its first paint
+        e.geometry("1x1+-200+-200")
         e.withdraw()
         self.edge = e
         self.edge_hwnd = None
@@ -1942,7 +2000,7 @@ class App:
         except Exception:
             pass
 
-    ANIM_SLIDE = 22            # px the menu slides while it fades
+    ANIM_SLIDE = 22
 
     def _animate(self, a0, a1, dy0, dy1, ms, done=None):
         if getattr(self, "_anim_job", None):
@@ -1957,7 +2015,7 @@ class App:
 
         def step():
             t = min(1.0, (time.perf_counter() - t0) * 1000.0 / ms)
-            e = 1 - (1 - t) ** 3                                      # ease out
+            e = 1 - (1 - t) ** 3
             try:
                 al = a0 + (a1 - a0) * e
                 self.root.attributes("-alpha", al)
@@ -1971,7 +2029,7 @@ class App:
             else:
                 self._anim_job = None
                 try:
-                    self.root.geometry("+%d+%d" % (bx, by))           # always end in the real spot
+                    self.root.geometry("+%d+%d" % (bx, by))
                 except tk.TclError:
                     pass
                 self._anim_base = None
@@ -2013,7 +2071,7 @@ class App:
                     pass
                 self._min_direct = True
                 try:
-                    user32.ShowWindow(hwnd, 6)                            # SW_MINIMIZE
+                    user32.ShowWindow(hwnd, 6)
                 finally:
                     self._min_direct = False
                 return
@@ -2030,11 +2088,11 @@ class App:
             hwnd = user32.GetParent(self.root.winfo_id())
             if hwnd and user32.IsIconic(hwnd):
                 self._shown_since = None
-                return                                        # still minimised
+                return
             now = time.time()
             if getattr(self, "_shown_since", None) is None:
                 self._shown_since = now
-                self.root.update_idletasks()                  # paint everything while still invisible
+                self.root.update_idletasks()
                 return
             if now - self._shown_since >= 0.08:
                 self.root.update_idletasks()
@@ -2073,15 +2131,114 @@ class App:
         except Exception:
             pass
         self.shell.destroy()
+        self._tour_win = None
         self._build_menu(tab=cur)
+        if getattr(self, "_tour_step", None) is not None:
+            self._tour_show()
         try:
-            self._apply_shape()                    # the window edge takes the new colour
+            self._apply_shape()
         except Exception:
             pass
         self._paint_status()
         self._macro_seen = None
         self._home_seen = None
         self._card_seen = None
+
+    def _tour_steps(self):
+        hk = self.s["hotkey"]["label"]
+        mk = self.s["macro"]["hotkey"]["label"]
+        return [
+            (None, "Welcome to Phlox",
+             "Phlox reads the buff icons at the top of Roblox and shows your timers on screen. "
+             "Quick tour? It takes about 30 seconds."),
+            ("Home", "Home",
+             "Press %s to start or stop tracking. If something's wrong (like Roblox not being found) "
+             "it shows up here with a fix." % hk),
+            ("Indicators", "Indicators",
+             "Tick the buffs you want to see. You can set when each one warns you and whether it talks."),
+            ("Lineup", "Lineup",
+             "Pick what your lineup needs and Phlox tells you when it's ready to go for smiley."),
+            ("Layout", "Layout",
+             "Edit layout lets you drag your tiles anywhere. Tidy up snaps them back into a clean grid. "
+             "Size goes from 20px to 150px."),
+            ("Hotbar", "Hotbar",
+             "The macro keeps pressing your hotbar slots for you. %s starts and stops it." % mk),
+            ("Settings", "Settings",
+             "Themes, hotkeys, voice and presets live here. If something looks off, press F4 to save a report "
+             "and send it in the Discord."),
+            ("Home", "You're all set",
+             "Open Roblox and press %s. You can replay this tour from Settings." % hk),
+        ]
+
+    def start_tour(self):
+        self._tour_step = 0
+        self._tour_show()
+
+    def _tour_end(self):
+        self._tour_step = None
+        self.s["tour_done"] = True
+        save_settings(self.s)
+        w = getattr(self, "_tour_win", None)
+        if w is not None:
+            try:
+                w.destroy()
+            except tk.TclError:
+                pass
+        self._tour_win = None
+
+    def _tour_go(self, d):
+        if getattr(self, "_tour_step", None) is None:
+            return
+        steps = self._tour_steps()
+        self._tour_step = (self._tour_step or 0) + d
+        if self._tour_step >= len(steps):
+            self._tour_end()
+            return
+        self._tour_show()
+
+    def _tour_show(self):
+        steps = self._tour_steps()
+        i = getattr(self, "_tour_step", None)
+        if i is None:
+            return
+        i = max(0, min(len(steps) - 1, i))
+        tab, title, text = steps[i]
+        if tab:
+            self.show_tab(tab)
+        old = getattr(self, "_tour_win", None)
+        if old is not None:
+            try:
+                old.destroy()
+            except tk.TclError:
+                pass
+        fill = _mix(C_PANEL, C_WHITE, 0.06)
+        card = tk.Frame(self.shell, bg=fill, highlightthickness=2, highlightbackground=C_RED, padx=16, pady=12)
+        self._tour_win = card
+        top = tk.Frame(card, bg=fill)
+        top.pack(fill="x")
+        tk.Label(top, text=title, bg=fill, fg=C_WHITE, font=(FONT_HEAVY, 13), anchor="w").pack(side="left")
+        if 0 < i < len(steps) - 1:
+            tk.Label(top, text="%d / %d" % (i, len(steps) - 2), bg=fill, fg=C_DIM,
+                     font=(FONT_BODY, 8, "bold")).pack(side="right")
+        tk.Label(card, text=text, bg=fill, fg=C_MUTED, font=(FONT_BODY, 9), anchor="w", justify="left",
+                 wraplength=330).pack(fill="x", pady=(6, 10))
+        bar = tk.Frame(card, bg=fill)
+        bar.pack(fill="x")
+        last = i == len(steps) - 1
+        if not last:
+            sk = tk.Label(bar, text="Skip tour", bg=fill, fg=C_DIM, font=(FONT_BODY, 8, "underline"), cursor="hand2")
+            sk.pack(side="left")
+            sk.bind("<Button-1>", lambda e: self._tour_end())
+        Pill(bar, "Done" if last else ("Start tour" if i == 0 else "Next"), command=lambda: self._tour_go(1),
+             w=96, h=28, parent_bg=fill, font=(FONT_BODY, 9, "bold")).pack(side="right")
+        if i > 1:
+            Pill(bar, "Back", command=lambda: self._tour_go(-1), w=64, h=28, bg=C_OFF_BG, fg=C_WHITE,
+                 hover=C_OFF_HOV, parent_bg=fill, font=(FONT_BODY, 9, "bold")).pack(side="right", padx=6)
+        if tab is None:
+            card.place(relx=0.5, rely=0.5, anchor="center")
+        else:
+            card.place(relx=1.0, rely=1.0, x=-14, y=-14, anchor="se")
+        card.lift()
 
     def _scroll_area(self, parent):
         cv = tk.Canvas(parent, bg=C_PANEL, highlightthickness=0)
@@ -2184,10 +2341,10 @@ class App:
             title, sub = ("Hide indicators", "%d indicators" % n) if on else ("Show indicators", "hidden")
             if not on:
                 base = C_DIM
-        if sum(ImageColor.getrgb(C_PANEL)) > 384:           # light themes: darker text so it stays readable
+        if sum(ImageColor.getrgb(C_PANEL)) > 384:
             base = _mix(base, "#000000", 0.35)
         if on and k != "tiles":
-            glow = 1 + (self._pulse % 6 if self._pulse % 12 < 6 else 5 - self._pulse % 6)   # 1..6, breathing
+            glow = 1 + (self._pulse % 6 if self._pulse % 12 < 6 else 5 - self._pulse % 6)
         fill = _mix(C_PANEL, base, 0.30 if on and k != "tiles" else 0.16)
         if b["hover"]:
             fill = _mix(fill, base, 0.12)
@@ -2203,7 +2360,6 @@ class App:
         cv.create_text(16, 88, text=sub, anchor="w", fill=_mix(col, C_PANEL, 0.25), font=(FONT_BODY, 9))
 
     def _warnings(self):
-        """What isn't working right now: (level, text, fix label, fix action)."""
         out = []
         u = getattr(self, "updater", None)
         if u is not None:
@@ -2227,7 +2383,12 @@ class App:
             if e.grid_hits == 0:
                 self._nogrid_since = getattr(self, "_nogrid_since", None) or time.time()
                 if time.time() - self._nogrid_since > 6:
-                    out.append(("err", "Can't see your buff icons - keep the top of Roblox visible", None, None))
+                    band = e.last_band
+                    if band is not None and band.size and float(band.mean()) < 6:
+                        msg = "Phlox only sees black - run Roblox windowed or borderless, not fullscreen"
+                    else:
+                        msg = "Can't see your buff icons - keep the top of Roblox visible"
+                    out.append(("err", msg, None, None))
             else:
                 self._nogrid_since = None
             reg = sc.region
@@ -2253,7 +2414,6 @@ class App:
         return out
 
     def _paint_home(self):
-        """Live parts of Home (called from the main loop)."""
         if not hasattr(self, "home_btns"):
             return
         self._pulse += 1
@@ -2264,7 +2424,6 @@ class App:
             self._home_seen = key
             for k in self.home_btns:
                 self._draw_home_btn(k)
-        # pulsing status dot
         if self._tab_open == "Home":
             d = self.home_dot
             d.delete("all")
@@ -2314,7 +2473,6 @@ class App:
                                              setattr(self, "_warn_seen", None), self._paint_warnings()))
 
     def _style_preview(self, style):
-        """A real Haste indicator drawn in the given style (for the style picker)."""
         old = Renderer.STYLE
         Renderer.STYLE = style
         try:
@@ -2384,7 +2542,7 @@ class App:
         on = any(self.s["voice"].get(m["id"], True) for m in MORPHS)
         self._speaker(r, on, self._set_morph_voice).pack(side="right", padx=(8, 0))
         self._seg(r, list(range(1, MAX_MORPH_TILES + 1)), int(self.s.get("morph_tiles", 3)),
-                  lambda v: self._set("morph_tiles", int(v)), w=22).pack(side="right")
+                  lambda v: self._set_morph_tiles(int(v)), w=22).pack(side="right")
 
         self._head(inner, "Detection")
         db = self._card_box(inner)
@@ -2407,9 +2565,7 @@ class App:
         Pill(lr, "Open Layout  →", command=lambda: self.show_tab("Layout"), w=128, h=28, parent_bg=C_CARD,
              font=(FONT_BODY, 9, "bold")).pack(side="right")
 
-    # ---- buff order (drag the grip on a row)
     def buff_ids(self):
-        """Every buff id in the order you set (Indicators: drag the rows)."""
         ids = [b["id"] for b in BUFFS]
         order = [k for k in (self.s.get("buff_order") or []) if k in ids]
         return order + [k for k in ids if k not in order]
@@ -2579,7 +2735,98 @@ class App:
         self.save_soon()
 
     def _set_enabled(self, bid, v):
+        before = self.tile_keys() if self.s["layout"].get("mode") == "custom" else None
         self.enabled[bid] = v
+        if before is not None:
+            try:
+                self._reflow(before)
+            except Exception:
+                traceback.print_exc()
+
+    def _set_morph_tiles(self, v):
+        before = self.tile_keys() if self.s["layout"].get("mode") == "custom" else None
+        self._set("morph_tiles", v)
+        if before is not None:
+            self._reflow(before)
+
+    def _tile_dims(self, keys):
+        S = int(self.s["tile"])
+        sizes = self.tile_sizes()
+        sn = bool(self.s["show_names"])
+        return {k: Renderer.tile_size(sizes.get(k, S), sn) for k in keys}
+
+    def _reflow(self, before):
+        after = self.tile_keys()
+        if after == before:
+            return
+        L = self.s["layout"]
+        S = int(self.s["tile"])
+        gap = max(3, S // 10)
+        removed = [k for k in before if k not in after]
+        added = [k for k in after if k not in before]
+        new = {k: list(v) for k, v in (L.get("pos") or {}).items()}
+        if removed and before:
+            old = self.layout_positions(before)
+            dims = self._tile_dims(before)
+            order, _ = reading_order(old, dims)
+            cur = {k: tuple(old[k]) for k in order}
+            for rk in removed:
+                group = [k for k in order if dims[k] == dims[rk]]
+                slots = [cur[k] for k in group]
+                for k, xy in zip([k for k in group if k != rk], slots):
+                    cur[k] = xy
+                order = [k for k in order if k != rk]
+            for k in order:
+                new[k] = list(cur[k])
+        for k in removed:
+            new.pop(k, None)
+        if added:
+            placed = {k: tuple(new[k]) for k in after if k in new and k not in added}
+            if placed:
+                dims = self._tile_dims(list(placed) + added)
+                _, cols = reading_order(placed, dims)
+                tw = max(d[0] for d in dims.values())
+                th = max(d[1] for d in dims.values())
+                x0 = min(p[0] for p in placed.values())
+                y0 = min(p[1] for p in placed.values())
+                taken = list(placed.values())
+                i = 0
+                for k in added:
+                    while True:
+                        r, c = divmod(i, cols)
+                        x, y = x0 + c * (tw + gap), y0 + r * (th + gap)
+                        i += 1
+                        if all(abs(x - a) > tw // 2 or abs(y - b) > th // 2 for a, b in taken):
+                            break
+                    new[k] = [x, y]
+                    taken.append((x, y))
+        L["pos"] = new
+        self.renderer._last = None
+        self.save_soon()
+
+    def _tidy_layout(self):
+        keys = self.tile_keys()
+        if not keys:
+            return
+        S = int(self.s["tile"])
+        dims = self._tile_dims(keys)
+        _, _, mw, mh = self._mon_cache
+        cur = self.layout_positions(keys)
+        new = tidy_positions(cur, dims, max(3, S // 10))
+        th = max(d[1] for d in dims.values()) + max(3, S // 10)
+        rows_fit = max(1, mh // th)
+        if -(-len(keys) // max(1, reading_order(cur, dims)[1])) > rows_fit:
+            new = tidy_positions(cur, dims, max(3, S // 10), cols=-(-len(keys) // rows_fit))
+        x1 = max(x + dims[k][0] for k, (x, y) in new.items())
+        y1 = max(y + dims[k][1] for k, (x, y) in new.items())
+        x0 = min(x for x, y in new.values())
+        y0 = min(y for x, y in new.values())
+        dx = max(-x0, min(0, mw - x1))
+        dy = max(-y0, min(0, mh - y1))
+        self.s["layout"]["pos"] = {k: [int(x + dx), int(y + dy)] for k, (x, y) in new.items()}
+        self.renderer._last = None
+        self.save_soon()
+        self.hint.config(text="indicators tidied up")
 
     LU_ITEMS = [
         ("precise_marks", "Precise Marks", "precise_marks", ("precise_marks_min", 1, 3, "seg")),
@@ -2596,7 +2843,6 @@ class App:
     def _build_lineup_page(self, page):
         inner = self._scroll_area(page)
         L = self.s["lineup"]
-        # detector + live status
         self._head(inner, "Lineup detector", top=0)
         box = self._card_box(inner)
         r = self._row(box)
@@ -2623,7 +2869,6 @@ class App:
         self.lu_sub = tk.Label(col, text="", bg=C_CARD, fg=C_DIM, font=(FONT_BODY, 8), anchor="w")
         self.lu_sub.pack(fill="x")
 
-        # what counts
         self._head(inner, "Needs", reset=self._reset_lineup)
         box = self._card_box(inner)
         self.lu_marks = {}
@@ -2651,7 +2896,6 @@ class App:
                 Check(r, bool(L.get("need_mother")), command=lambda v: self._lu("need_mother", v),
                       size=22).pack(side="right")
 
-        # how it tells you
         self._head(inner, "When it's ready")
         box = self._card_box(inner)
         r = self._row(box)
@@ -2715,7 +2959,7 @@ class App:
 
     def _build_layout_page(self, page):
         inner = self._scroll_area(page)
-        RH = 44                                                   # roomier rows on this tab
+        RH = 44
         box = self._card_box(inner)
         custom = self.s["layout"].get("mode") == "custom"
         r = self._row(box, h=RH)
@@ -2726,6 +2970,11 @@ class App:
         _f, _l, self.move_sub = self._label(r, "Move your indicators", " ")
         Pill(r, "Edit layout", command=self.open_layout_editor, w=104, h=28, parent_bg=C_CARD,
              font=(FONT_BODY, 9, "bold")).pack(side="right")
+        r = self._row(box, h=RH)
+        self.tidy_row = r.master
+        self._label(r, "Tidy up", "Snap them back into a neat grid, no gaps")
+        Pill(r, "Tidy up", command=self._tidy_layout, w=104, h=28, parent_bg=C_CARD, bg=C_OFF_BG, fg=C_WHITE,
+             hover=C_OFF_HOV, font=(FONT_BODY, 9, "bold")).pack(side="right")
         r = self._row(box, h=RH)
         self.sizes_row = r.master
         self._label(r, "Indicator sizes", "Set them all back to the Size below")
@@ -2768,7 +3017,7 @@ class App:
 
         self._head(inner, "Style", top=16)
         sb = self._card_box(inner)
-        for i, (lbl, key, a, b, fmt) in enumerate([("Size", "tile", 40, 150, "{}px"),
+        for i, (lbl, key, a, b, fmt) in enumerate([("Size", "tile", 20, 150, "{}px"),
                                                     ("Opacity", "opacity", 30, 100, "{}%")]):
             sl = Slider(sb, lbl, a, b, self.s[key], lambda v, k=key: self._set(k, v), fmt=fmt)
             sl.pack(fill="x", padx=12, pady=(12 if i == 0 else 8, 4))
@@ -2795,7 +3044,7 @@ class App:
     def _set_placement(self, v):
         if v == "Custom":
             if not self.s["layout"].get("pos"):
-                self.open_layout_editor()                     # nothing placed yet: go and place them
+                self.open_layout_editor()
                 return
             self.s["layout"]["mode"] = "custom"
         else:
@@ -2819,9 +3068,11 @@ class App:
             self.move_sub.config(text="Drag to move · scroll or drag a corner to resize" if custom
                                  else "Drag them anywhere on your screen")
             if custom:
+                self.tidy_row.pack(fill="x", before=self.snap_row)
                 self.sizes_row.pack(fill="x", before=self.snap_row)
                 self.auto_note.pack(side="left")
             else:
+                self.tidy_row.pack_forget()
                 self.sizes_row.pack_forget()
                 self.auto_note.pack_forget()
             self.auto_box.master.set_outline(_mix(C_CARD, C_LINE, 0.5) if custom else C_LINE)
@@ -2859,7 +3110,7 @@ class App:
         self.macro_pill.pack(side="right")
         self.macro_status = tk.Label(tr, text="", bg=C_CARD, fg=C_MUTED, font=(FONT_BODY, 9, "bold"))
         self.macro_status.pack(side="right", padx=10)
-        self.macro_sub = tk.Label(tr)                              # (kept for _paint_macro)
+        self.macro_sub = tk.Label(tr)
         self._head(inner, "Slots", reset=self._reset_slots)
         self.slot_box = self._card_box(inner)
         self._fill_slots()
@@ -3021,6 +3272,10 @@ class App:
                     lambda v: self._set("fps", int(v)))
         sl.pack(fill="x", padx=12, pady=(6, 2))
         self.det_sliders["fps"] = sl
+        r = self._row(box)
+        self._label(r, "Adaptive scanning", "Scans slower when nothing's changing to save CPU, full speed when it matters")
+        Check(r, bool(self.s.get("adaptive_scan", True)), command=lambda v: self._set("adaptive_scan", bool(v)),
+              size=22).pack(side="right")
         sl = Slider(box, "Sensitivity", -0.15, 0.15, -float(self.s["strictness"]),
                     lambda v: self._set("strictness", round(-float(v), 2)), res=0.01, fmt="{:+.2f}")
         sl.pack(fill="x", padx=12, pady=(2, 2))
@@ -3029,10 +3284,17 @@ class App:
                  font=(FONT_BODY, 8), anchor="w").pack(fill="x", padx=12, pady=(0, 8))
 
         self._head(inner, "Presets")
+        tk.Label(inner, text="Each preset keeps everything: which indicators are on, where your tiles sit and their "
+                             "sizes, voice, theme and lineup.",
+                 bg=C_PANEL, fg=C_DIM, font=(FONT_BODY, 8), anchor="w", justify="left", wraplength=460
+                 ).pack(fill="x", pady=(0, 6))
         self.preset_box = self._card_box(inner, pady=(0, 10))
         self._fill_presets()
+        tl = tk.Label(inner, text="Show the tour again", bg=C_PANEL, fg=C_DIM, font=(FONT_BODY, 8, "underline"),
+                      cursor="hand2")
+        tl.pack(anchor="e", pady=(0, 10))
+        tl.bind("<Button-1>", lambda e: self.start_tour())
 
-    # ---- theme picker (Settings)
     def _build_theme_row(self, parent):
         box = self._card_box(parent)
         f = tk.Frame(box, bg=C_CARD, padx=12, pady=10)
@@ -3079,7 +3341,7 @@ class App:
         self.det_sliders["fps"].set_value(self.s["fps"])
         self.det_sliders["strictness"].set_value(0)
 
-    PRESET_SKIP = ("presets", "win")
+    PRESET_SKIP = ("presets", "win", "tour_done")
 
     def _presets(self):
         p = self.s.setdefault("presets", {})
@@ -3135,7 +3397,7 @@ class App:
         p = self._presets()
         snap = json.loads(json.dumps(p["data"].get(name) or {}))
         old_cur = p["current"]
-        p["data"][old_cur] = self._snapshot()             # keep what you had in the preset you're leaving
+        p["data"][old_cur] = self._snapshot()
         en = snap.pop("_enabled", None)
         for k, v in snap.items():
             if k in self.s and k not in self.PRESET_SKIP:
@@ -3150,6 +3412,8 @@ class App:
         Renderer.SHOW_TIMER = bool(self.s.get("show_timer", True))
         self.root.attributes("-topmost", bool(self.s.get("menu_on_top")))
         self._start_hotkey()
+        self.renderer._last = None
+        self._ov_sig = None
         self._rebuild(self.s.get("theme", "Classic Red"))
         self.hint.config(text="loaded " + name)
 
@@ -3287,10 +3551,9 @@ class App:
         self.root.bind("<KeyPress>", on_key)
 
     def _hotkey_problem(self, hk, mine, other, other_name):
-        """Why this key can't be used (None if it's fine)."""
         same = lambda a, b: int(a["vk"]) == int(b["vk"]) and int(a["mods"]) == int(b["mods"])
         if same(hk, mine):
-            return None                                       # picked the same key again
+            return None
         if same(hk, other):
             return "Already used for " + other_name
         if not hk["mods"] and 0x31 <= int(hk["vk"]) <= 0x37:
@@ -3299,7 +3562,7 @@ class App:
             return "Phlox uses F6 for recording"
         if not hk["mods"] and int(hk["vk"]) == VK_F4:
             return "Phlox uses F4 for reports"
-        try:                                                  # can Windows give us this key?
+        try:
             if user32.RegisterHotKey(None, 0x7F00, int(hk["mods"]) | MOD_NOREPEAT, int(hk["vk"])):
                 user32.UnregisterHotKey(None, 0x7F00)
             else:
@@ -3374,7 +3637,7 @@ class App:
                 self.lu_sub.config(text="Turn on \"Watch my lineup\" to check it" if not L["enabled"]
                                    else "Tracking is paused")
                 for m in self.lu_marks.values():
-                    m.config(text="", bg=C_CARD)
+                    m.config(text="", bg=m.master.cget("bg"))
                 self._lu_prog_val = (0, 0, False)
                 self._draw_lu_prog()
                 return
@@ -3427,7 +3690,7 @@ class App:
         mx, my, mw, mh = self._mon_cache
         if not show:
             if self.bn_visible is not False:
-                self._paint_banner(Image.new("RGBA", (2, 2), (0, 0, 0, 0)), mx, my)   # clear it
+                self._paint_banner(Image.new("RGBA", (2, 2), (0, 0, 0, 0)), mx, my)
                 self.bn_visible = False
             return
         self.bn_visible = True
@@ -3435,7 +3698,7 @@ class App:
         pulse = 0.5 + 0.5 * math.sin(time.time() * 4.0)
         img = smiley_banner(self.renderer, vf, self.s.get("theme", "Classic Red"), pulse=pulse)
         x = mx + (mw - img.width) // 2
-        y = my + int(mh * 0.70) - img.height // 2          # lower part of the screen, under your character
+        y = my + int(mh * 0.70) - img.height // 2
         self._paint_banner(img, x, y)
 
     def _paint_banner(self, img, x, y):
@@ -3445,7 +3708,7 @@ class App:
                     return
             except Exception:
                 traceback.print_exc()
-            self.bn_smooth = False                     # fall back to the colour-key window
+            self.bn_smooth = False
             self.bn.attributes("-transparentcolor", "#010101")
         self._bn_img = ImageTk.PhotoImage(flatten_on_key(img))
         self.bn_lbl.configure(image=self._bn_img)
@@ -3462,7 +3725,6 @@ class App:
         return c
 
     def _coconut_need(self):
-        """Called by the macro thread: should a coconut be dropped now?"""
         c = self._coconut_cfg()
         if not c.get("enabled"):
             return None
@@ -3474,14 +3736,14 @@ class App:
             return info
         h = self.state.get("haste")
         if h is None:
-            info["need"] = True                                   # no Haste: start it (x1)
+            info["need"] = True
             return info
         rem = h.get("remaining")
         stack = h.get("stack") or 1
         if rem is not None and rem <= float(c.get("at", 6.0)):
-            info["need"] = True                                   # about to run out: refresh it
+            info["need"] = True
         elif c.get("until10", True) and stack < 10:
-            info["need"] = True                                   # keep stacking up to x10
+            info["need"] = True
         return info
 
     def _set_coconut(self, key, value):
@@ -3559,7 +3821,7 @@ class App:
         ov.update_idletasks()
         self.ov_hwnd = make_click_through(ov)
         try:
-            self.painter = LayeredPainter()        # smooth edges
+            self.painter = LayeredPainter()
         except Exception:
             self.painter = None
         self.smooth = self.painter is not None
@@ -3574,7 +3836,7 @@ class App:
         if not self.s.get("hide_away", True) or not self.roblox_found or self.s["capture"] != "window":
             return False
         now = time.time()
-        if now - getattr(self, "_away_t", 0) > 0.15:          # cheap check, a few times a second
+        if now - getattr(self, "_away_t", 0) > 0.15:
             self._away_t = now
             self._away_v = not (roblox_active() or phlox_active())
         return self._away_v
@@ -3589,7 +3851,6 @@ class App:
             return 0, 0, self.root.winfo_screenwidth(), self.root.winfo_screenheight()
 
     def tile_keys(self):
-        """The tiles shown, in order (morph slots as _morph0.._morph2)."""
         n = max(1, min(MAX_MORPH_TILES, int(self.s.get("morph_tiles", 3))))
         any_morph = any(self.enabled.get(m["id"]) for m in MORPHS)
         out = []
@@ -3633,7 +3894,6 @@ class App:
                                       dur=self.s["durations"].get("bear_morph", MORPH_DUR), stack=None, kind="timer",
                                       warn_on=False))
                 else:
-                    # no morph in this slot: a greyed-out black bear
                     specs.append(dict(tk=key, key="black_bear", name="Bear Morph", active=False, remaining=None,
                                       dur=MORPH_DUR, stack=None, kind="timer"))
                 continue
@@ -3682,10 +3942,9 @@ class App:
                     out[k] = (max(0, min(mw - tw, x)), max(0, min(mh - th, y)))
         return out
 
-    SIZE_MIN, SIZE_MAX = 40, 150
+    SIZE_MIN, SIZE_MAX = 20, 150
 
     def tile_sizes(self):
-        """Indicators you resized in Edit layout (only used with Custom placement)."""
         out = {}
         for k, v in (self.s["layout"].get("size") or {}).items():
             try:
@@ -3706,7 +3965,7 @@ class App:
         if self._ov_hidden:
             self.ov.deiconify()
             self._ov_hidden = False
-            self._ov_sig = None                          # paint again straight away
+            self._ov_sig = None
             self._ov_size = None
             self._last_top = 0
             try:
@@ -3716,7 +3975,7 @@ class App:
         S = int(self.s["tile"])
         specs = self._specs()
         if not self.s.get("grey_inactive", True) and not self.preview:
-            specs = [sp for sp in specs if sp.get("active")]       # buffs that aren't up aren't shown at all
+            specs = [sp for sp in specs if sp.get("active")]
         wm = bool(self.s.get("show_credit", True))
         badge = "MACRO ON" if (self.macro.running and self.s["macro"].get("indicator", True)) else None
         mx, my, mw, mh = self._mon_cache
@@ -3735,7 +3994,7 @@ class App:
         sig = (x, y, self.s["opacity"], self.smooth)
         if img is getattr(self, "_ov_last", None) and sig == getattr(self, "_ov_sig", None) \
                 and time.time() - self._last_top <= 2:
-            return                                       # nothing changed on screen: skip the repaint
+            return
         self._ov_last, self._ov_sig = img, sig
         if self.smooth:
             try:
@@ -3743,7 +4002,7 @@ class App:
             except Exception:
                 traceback.print_exc()
                 ok = False
-            if not ok:                                   # fall back to the old colour-key window
+            if not ok:
                 self.smooth = False
                 self.ov.attributes("-transparentcolor", "#010101")
                 self._ov_size = None
@@ -3896,8 +4155,22 @@ class App:
             self._upd_seen = t
             self.upd_lbl.config(text=t, fg=C_GREEN if u.state == "available" else C_DIM)
 
+    def _trim_memory(self):
+        now = time.time()
+        if now - getattr(self, "_trim_t", 0) < 120:
+            return
+        self._trim_t = now
+        try:
+            import gc
+            gc.collect()
+            k32 = ctypes.windll.kernel32
+            ctypes.windll.psapi.EmptyWorkingSet(k32.GetCurrentProcess())
+        except Exception:
+            pass
+
     def _tick(self):
         self._reveal_check()
+        self._trim_memory()
         try:
             self._update_tick()
         except Exception:
@@ -3947,7 +4220,7 @@ class App:
                 card = ("Roblox found", C_GREEN) if self.roblox_found else ("Roblox not found", C_YELLOW)
         else:
             card = ("Reading the whole monitor", C_MUTED)
-        if card != getattr(self, "_card_seen", None):          # only touch the label when it changes
+        if card != getattr(self, "_card_seen", None):
             self._card_seen = card
             self._status_col = card[1]
             try:
@@ -3992,6 +4265,15 @@ class App:
             info["settings"] = {k: self.s.get(k) for k in ("durations", "strictness", "icon_px", "fps", "capture")}
             info["tracking"] = self.tracking
             info["away"] = bool(getattr(self.scanner, "away", False))
+            info["region"] = self.scanner.region
+            info["grid"] = [float(v) for v in e.grid] if e.grid is not None else None
+            info["grid_hits"] = e.grid_hits
+            try:
+                with mss.mss() as sct:
+                    info["monitors"] = sct.monitors[1:]
+                info["dpi"] = ctypes.windll.user32.GetDpiForWindow(self.root.winfo_id())
+            except Exception:
+                pass
             with open(os.path.join(rdir, stamp + "_info.json"), "w", encoding="utf-8") as f:
                 json.dump(info, f, indent=1, default=str)
             self.hint.config(text="report saved: reports/" + stamp)
@@ -4005,13 +4287,12 @@ class App:
                 pass
 
     def quit(self):
-        """Close button: fade out, then close."""
         if getattr(self, "_closing", False):
             return
         self._closing = True
         try:
             self._remember_window()
-            self.root.after(800, self._quit_now)          # safety: close even if the fade can't finish
+            self.root.after(800, self._quit_now)
             self._animate(1.0, 0.0, 0, self.ANIM_SLIDE // 2, 140, self._quit_now)
         except Exception:
             self._quit_now()

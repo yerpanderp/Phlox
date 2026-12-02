@@ -1,4 +1,3 @@
-"""Update checker / installer"""
 import json
 import os
 import re
@@ -36,8 +35,8 @@ class Updater:
     def __init__(self, current_version):
         self.current = current_version
         self.state = "idle"
-        self.latest = None            # dict(tag, name, notes, url, size, page)
-        self.progress = 0.0           # 0..1 while downloading
+        self.latest = None
+        self.progress = 0.0
         self.error = None
         self.checked_at = 0.0
         self._bat = None
@@ -65,7 +64,7 @@ class Updater:
             newer = parse_version(tag) > parse_version(self.current)
             self.state = "available" if newer else "latest"
             self.error = None
-        except Exception as ex:                       # offline, GitHub down, no release yet...
+        except Exception as ex:
             self.state = "error"
             self.error = str(ex)[:120]
         self.checked_at = time.time()
@@ -105,11 +104,11 @@ class Updater:
                 bad = z.testzip()
                 if bad:
                     raise RuntimeError("download is damaged (%s)" % bad)
-                for n in z.namelist():                # never write outside the folder
+                for n in z.namelist():
                     if n.startswith("/") or ".." in n.replace("\\", "/").split("/"):
                         raise RuntimeError("unexpected file in update: " + n)
                 z.extractall(new_dir)
-            src = None                                # the folder in the zip that holds Phlox.exe
+            src = None
             for root, _dirs, files in os.walk(new_dir):
                 if "Phlox.exe" in files and os.path.isdir(os.path.join(root, "_internal")):
                     src = root
@@ -142,9 +141,8 @@ class Updater:
         return bat
 
     def launch_helper(self):
-        """Start the swap helper (hidden)"""
         if self.state != "ready" or not self._bat:
             return False
-        flags = 0x08000000 | 0x00000008                # CREATE_NO_WINDOW | DETACHED_PROCESS
+        flags = 0x08000000 | 0x00000008
         subprocess.Popen(["cmd", "/c", self._bat], creationflags=flags, close_fds=True)
         return True

@@ -7,12 +7,12 @@ import themes
 
 KEY = (1, 1, 1)
 WM = "Made by: YerpandDerp and Wynox"
-SS = 2                   # supersampling factor
+SS = 2
 
 
 class Renderer:
     STYLE = "classic"
-    SHOW_TIMER = True          # the seconds-left text under each indicator
+    SHOW_TIMER = True
 
     def __init__(self, asset_dir):
         self.asset_dir = asset_dir
@@ -24,7 +24,7 @@ class Renderer:
         self.font_heavy = os.path.join(fdir, "ArchivoBlack-Regular.ttf")
         self.font_bold = os.path.join(fdir, "Poppins-Bold.ttf")
         self._cache = {}
-        self._tiles = OrderedDict()  # tile pictures, most recently used last
+        self._tiles = OrderedDict()
         self._last = None
         self.set_theme("Classic Red")
 
@@ -35,9 +35,15 @@ class Renderer:
         self._tiles = OrderedDict()
         self._last = None
 
+    def _trim(self, kind, keep):
+        ks = [k for k in self._cache if k[0] == kind]
+        for k in ks[:max(0, len(ks) - keep)]:
+            del self._cache[k]
+
     def font(self, path, size):
         k = ("font", path, size)
         if k not in self._cache:
+            self._trim("font", 40)
             try:
                 self._cache[k] = ImageFont.truetype(path, size)
             except Exception:
@@ -48,9 +54,10 @@ class Renderer:
         ck = ("icon", key, size, active)
         if ck in self._cache:
             return self._cache[ck]
+        self._trim("icon", 60)
         src = self.icons.get(key) or self.icons.get("mother_bear")
         base = Image.new("RGBA", src.size, self.c["t_bg"] + (255,))
-        base.alpha_composite(src)                       # transparent pictures sit on the tile colour
+        base.alpha_composite(src)
         im = base.convert("RGB").resize((size, size), Image.LANCZOS)
         if not active:
             im = ImageOps.grayscale(im).convert("RGB")
@@ -116,10 +123,10 @@ class Renderer:
         if Renderer.STYLE in ("ring", "square"):
             return self.tile_ring(spec, S, show_name, blink, Renderer.STYLE == "square")
         c = self.c
-        pad = max(5, S // 9)
+        pad = max(3, S // 9)
         name_h = int(S * 0.24) if show_name else 0
         time_h = int(S * 0.36)
-        bar_h = max(4, S // 14)
+        bar_h = max(2, S // 14)
         W = S + 2 * pad
         H = pad + S + bar_h + 4 + time_h + name_h + pad // 2
         k = SS
@@ -132,7 +139,7 @@ class Renderer:
         if spec.get("flash"):
             border = c["t_warn"] if blink else (c["t_border"] if active else c["t_border_off"])
         bw = max(3, S // 22) * k
-        d.rounded_rectangle([0, 0, W * k - 1, H * k - 1], radius=max(8, S // 5) * k,
+        d.rounded_rectangle([0, 0, W * k - 1, H * k - 1], radius=max(4, S // 5) * k,
                             fill=(c["t_bg"] if active else c["t_bg_off"]) + (255,),
                             outline=border + (255,), width=bw)
         ic, mask = self.icon(spec["key"], S * k, active)
@@ -141,7 +148,7 @@ class Renderer:
         stack = spec.get("stack")
         if active and stack and spec.get("show_stack", True):
             t = "x%d" % stack
-            f = self.font(self.font_heavy, max(10, int(S * 0.24)) * k)
+            f = self.font(self.font_heavy, max(6, int(S * 0.24)) * k)
             tw = d.textlength(t, font=f)
             bwid, bh = int(tw + S * 0.16 * k), int(S * 0.32 * k)
             bx, by = W * k - bwid - 2 * k, 2 * k
@@ -152,7 +159,6 @@ class Renderer:
             d.text((bx + bwid / 2, by + bh / 2 + k), t, font=f, fill=c["t_badge_fg"], anchor="mm",
                    stroke_width=k if c["t_badge_fg"] == (255, 255, 255) else 0, stroke_fill=c["t_stroke"])
 
-        # bar
         by = (pad + S + 3) * k
         bh2 = bar_h * k
         x0, x1 = pad * k, (pad + S) * k
@@ -177,9 +183,8 @@ class Renderer:
                 d.rounded_rectangle([x0 + i * seg, by, x0 + (i + 1) * seg - 4 * k, by + bh2], radius=bh2 // 2,
                                     fill=(c["t_bar"] if i < st else c["t_bar_bg"]) + (255,))
 
-        # main text
         ty = by + bh2 + 4 * k + time_h * k // 2
-        f = self.font(self.font_heavy, max(11, int(S * 0.27)) * k)
+        f = self.font(self.font_heavy, max(7, int(S * 0.27)) * k)
         if not active:
             txt, col = "--", (c["t_warn"] if flash else c["t_grey"])
         elif spec["kind"] == "ability":
@@ -199,7 +204,7 @@ class Renderer:
         if txt:
             self._text(d, (W * k / 2, ty), txt, f, col)
         if show_name:
-            fn = self.font(self.font_bold, max(9, int(S * 0.15)) * k)
+            fn = self.font(self.font_bold, max(6, int(S * 0.15)) * k)
             nm = spec["name"]
             while d.textlength(nm, font=fn) > (W - 6) * k and len(nm) > 3:
                 nm = nm[:-2] + "…" if not nm.endswith("…") else nm[:-2] + "…"
@@ -209,7 +214,6 @@ class Renderer:
 
     @staticmethod
     def _rr_path(x0, y0, x1, y1, rad):
-        """Points round a rounded square, clockwise from the top middle."""
         pts = [((x0 + x1) / 2, y0), (x1 - rad, y0)]
 
         def arc(cx, cy, a0, a1):
@@ -228,7 +232,6 @@ class Renderer:
 
     @staticmethod
     def _part(pts, a, b):
-        """The stretch of a path from fraction a to fraction b of its length."""
         L = [0.0]
         for p, q in zip(pts, pts[1:]):
             L.append(L[-1] + math.dist(p, q))
@@ -249,7 +252,7 @@ class Renderer:
     def tile_ring(self, spec, S, show_name, blink, square):
         c = self.c
         k = SS
-        pad = max(5, S // 9)
+        pad = max(3, S // 9)
         name_h = int(S * 0.24) if show_name else 0
         time_h = int(S * 0.36)
         W = S + 2 * pad
@@ -262,15 +265,14 @@ class Renderer:
         border = (c["t_warn"] if blink else c["t_border"]) if warn else (c["t_border"] if active else c["t_border_off"])
         if spec.get("flash"):
             border = c["t_warn"] if blink else (c["t_border"] if active else c["t_border_off"])
-        d.rounded_rectangle([0, 0, W * k - 1, H * k - 1], radius=max(8, S // 5) * k,
+        d.rounded_rectangle([0, 0, W * k - 1, H * k - 1], radius=max(4, S // 5) * k,
                             fill=(c["t_bg"] if active else c["t_bg_off"]) + (255,),
                             outline=border + (255,), width=max(3, S // 22) * k)
-        rw = max(4, S // 12) * k                                   # ring thickness
+        rw = max(2, S // 12) * k
         x0, y0 = pad * k + rw // 2, pad * k + rw // 2
         x1, y1 = (pad + S) * k - rw // 2, (pad + S) * k - rw // 2
-        rad = max(6, S // 6) * k
+        rad = max(3, S // 6) * k
 
-        # how full the ring is, and in which colour
         stack = spec.get("stack")
         dur, rem = spec.get("dur"), spec.get("remaining")
         frac, segs = None, None
@@ -307,7 +309,6 @@ class Renderer:
             for i in range(3):
                 stroke(i / 3 + 0.02, (i + 1) / 3 - 0.02, c["t_bar"] if i < segs else c["t_bar_bg"])
 
-        # the picture inside the ring
         if square:
             isz = S * k - 2 * rw - 4 * k
             ic, mask = self.icon(spec["key"], isz, active)
@@ -322,7 +323,7 @@ class Renderer:
 
         if active and stack and spec.get("show_stack", True):
             t = "x%d" % stack
-            f = self.font(self.font_heavy, max(10, int(S * 0.24)) * k)
+            f = self.font(self.font_heavy, max(6, int(S * 0.24)) * k)
             tw = d.textlength(t, font=f)
             bwid, bh = int(tw + S * 0.16 * k), int(S * 0.32 * k)
             bx, by = W * k - bwid - 2 * k, 2 * k
@@ -334,7 +335,7 @@ class Renderer:
                    stroke_width=k if c["t_badge_fg"] == (255, 255, 255) else 0, stroke_fill=c["t_stroke"])
 
         ty = (pad + S + 4) * k + time_h * k // 2
-        f = self.font(self.font_heavy, max(11, int(S * 0.27)) * k)
+        f = self.font(self.font_heavy, max(7, int(S * 0.27)) * k)
         if not active:
             txt, tcol = "--", (c["t_warn"] if flash else c["t_grey"])
         elif spec["kind"] == "ability":
@@ -354,7 +355,7 @@ class Renderer:
         if txt:
             self._text(d, (W * k / 2, ty), txt, f, tcol)
         if show_name:
-            fn = self.font(self.font_bold, max(9, int(S * 0.15)) * k)
+            fn = self.font(self.font_bold, max(6, int(S * 0.15)) * k)
             nm = spec["name"]
             while d.textlength(nm, font=fn) > (W - 6) * k and len(nm) > 3:
                 nm = nm[:-2] + "…"
@@ -364,30 +365,28 @@ class Renderer:
 
     @staticmethod
     def tile_size(S, show_name):
-        """(width, height) of one tile on screen (1x pixels)."""
-        pad = max(5, S // 9)
+        pad = max(3, S // 9)
         name_h = int(S * 0.24) if show_name else 0
         time_h = int(S * 0.36)
         if Renderer.STYLE in ("ring", "square"):
             return S + 2 * pad, pad + S + 4 + time_h + name_h + pad // 2
-        bar_h = max(4, S // 14)
+        bar_h = max(2, S // 14)
         return S + 2 * pad, pad + S + bar_h + 4 + time_h + name_h + pad // 2
 
     def _auto_layout(self, n, S, cols, show_name, paused, watermark, badge):
-        """The automatic grid: returns (W, H, head, [(x, y) per tile]) at 2x."""
         k = SS
         tw, th = (v * k for v in self.tile_size(S, show_name))
-        gap = max(6, S // 10) * k
+        gap = max(3, S // 10) * k
         cols = max(1, min(cols, n or 1))
         rows = (n + cols - 1) // cols
         head = int(S * 0.42) * k if paused else 0
-        bhead = int(S * 0.30) * k if badge else 0        # small "MACRO ON" pill
+        bhead = int(S * 0.30) * k if badge else 0
         foot = int(S * 0.2) * k if watermark else 0
         W = cols * tw + (cols - 1) * gap
         H = head + bhead + rows * th + max(0, rows - 1) * gap + foot + (gap if foot else 0)
         W = max(W, int(S * 2.2) * k)
         if watermark:
-            fw = self.font(self.font_bold, max(8, int(S * 0.13)) * k)
+            fw = self.font(self.font_bold, max(6, int(S * 0.13)) * k)
             W = max(W, int(ImageDraw.Draw(Image.new("RGB", (1, 1))).textlength(WM, font=fw)) + 10 * k)
         W += W % (2 * k)
         H = max(H, 10 * k)
@@ -423,11 +422,10 @@ class Renderer:
                       fill=(91, 227, 125, 255))
             d.text((px + pw / 2 + ph * 0.18, py + ph / 2 + k), badge, font=f, fill=c["t_text"], anchor="mm")
         if watermark:
-            fw = self.font(self.font_bold, max(8, int(S * 0.13)) * k)
+            fw = self.font(self.font_bold, max(6, int(S * 0.13)) * k)
             self._text(d, (W / 2, H - foot / 2), WM, fw, c["t_name"], stroke=1)
 
     def render(self, specs, S=72, cols=2, show_name=True, paused=False, blink=False, watermark=True, badge=None):
-        """Automatic grid layout"""
         k = SS
         made = [self.tile_cached(s, S, show_name, blink) for s in specs]
         whole = ("auto", tuple(m[1] for m in made), S, cols, show_name, paused, watermark, badge, self.theme_name)
@@ -449,7 +447,7 @@ class Renderer:
                       badge=None, sizes=None):
         k = SS
         sizes = sizes or {}
-        szs = [int(sizes.get(s.get("tk", s["key"]), S)) for s in specs]     # each indicator can have its own size
+        szs = [int(sizes.get(s.get("tk", s["key"]), S)) for s in specs]
         made = [self.tile_cached(s, z, show_name, blink) for s, z in zip(specs, szs)]
         pts = [tuple(int(v) for v in positions.get(s.get("tk", s["key"]), (0, 0))) for s in specs]
         whole = ("custom", tuple(m[1] for m in made), tuple(pts), tuple(szs), S, show_name, paused, watermark, badge,
@@ -466,17 +464,17 @@ class Renderer:
             bx0, by0, bx1, by1 = 0, 0, S, S
         head = int(S * 0.42) if paused else 0
         bhead = int(S * 0.30) if badge else 0
-        foot = (int(S * 0.2) + max(6, S // 10)) if watermark else 0
+        foot = (int(S * 0.2) + max(3, S // 10)) if watermark else 0
         W = bx1 - bx0
         if watermark:
-            fw = self.font(self.font_bold, max(8, int(S * 0.13)) * k)
+            fw = self.font(self.font_bold, max(6, int(S * 0.13)) * k)
             W = max(W, int(ImageDraw.Draw(Image.new("RGB", (1, 1))).textlength(WM, font=fw) / k) + 10)
         if paused or badge:
             W = max(W, int(S * 2.2))
         W += W % 2
         H = head + bhead + (by1 - by0) + foot
         H += H % 2
-        ox = bx0 - (W - (bx1 - bx0)) // 2                 # centre the extras over the tiles
+        ox = bx0 - (W - (bx1 - bx0)) // 2
         oy = by0 - head - bhead
         base = self._base(("custom", W, H, head, bhead, S, paused, watermark, badge, self.theme_name), W * k, H * k,
                           lambda img, d: self._decorations(img, d, W * k, H * k, head * k, bhead * k,

@@ -1,4 +1,3 @@
-"""Colour themes for the menu and the tiles"""
 
 
 def _hx(c):
@@ -127,7 +126,6 @@ def _quick(bg, panel, card, accent, accent_hi, text, muted, dim, motif, motif_co
 
 
 THEMES.update({
-    # seasons / holidays
     "Halloween": _quick("#120a16", "#1d1124", "#2a1733", "#ff7a1a", "#ff9a45", "#fff3e6", "#d9c2e6", "#7a6488",
                         "star", "#ff9a45", warn="#b8ff5a", bar="#ff9a45"),
     "Spring Bloom": _quick("#0f1a14", "#16261d", "#1f3428", "#ff8fb8", "#ffb0cf", "#f6fff8", "#c9e6d3", "#6f8f7c",
@@ -136,7 +134,6 @@ THEMES.update({
                            "bubble", "#ffe08a", warn="#ffcf5a", bar="#ffcf5a"),
     "Winter Frost": _quick("#0b1320", "#121e30", "#1a2a42", "#8fd3ff", "#b8e4ff", "#f3fbff", "#c4d8ea", "#6a7f98",
                            "snow", "#dff3ff", on_accent="#0b1a2c", bar="#d6f0ff"),
-    # Bee Swarm places
     "Pepper Patch": _quick("#150707", "#220c0b", "#311210", "#ff3b2f", "#ff6a55", "#fff1ec", "#f0c2b8", "#8a5a52",
                            "leaf", "#5fd16a", good="#6fe07a", bar="#ff6a55"),
     "Sunflower Field": _quick("#14140a", "#202010", "#2d2c15", "#ffd21f", "#ffe15c", "#fffbe6", "#e8e0b0", "#8a8456",
@@ -145,7 +142,6 @@ THEMES.update({
                            "snow", "#e8f0f8", on_accent="#0e1216", bar="#e8f0f8"),
     "Royal Jelly": _quick("#140a1c", "#1f102b", "#2c173c", "#b65cff", "#cf8cff", "#fbf3ff", "#dcc4ee", "#7f6696",
                           "hex", "#e0b3ff", warn="#ffd640", bar="#f5c542"),
-    # moods
     "Midnight Galaxy": _quick("#070818", "#0e1026", "#161936", "#7c8cff", "#a3aeff", "#f1f3ff", "#c2c6ee", "#646a9a",
                               "star", "#c9d0ff", bar="#a3aeff"),
     "Forged Ember": _quick("#0d0a08", "#17110d", "#211813", "#ff7a2a", "#ff9c52", "#fff4ec", "#e3c8b6", "#86705f",
@@ -202,7 +198,7 @@ def draw_motif(cv, kind, x, y, s, color):
     elif kind == "bubble":
         cv.create_oval(x - s, y - s, x + s, y + s, outline=color, width=2)
         cv.create_oval(x - s * 0.45, y - s * 0.55, x - s * 0.1, y - s * 0.2, fill=color, outline="")
-    else:  # sparkle
+    else:
         cv.create_polygon(x, y - s, x + s * 0.25, y - s * 0.25, x + s, y, x + s * 0.25, y + s * 0.25,
                           x, y + s, x - s * 0.25, y + s * 0.25, x - s, y, x - s * 0.25, y - s * 0.25,
                           fill=color, outline="")
@@ -226,12 +222,10 @@ THEMES.update({
                     "sparkle", "#9aa1b2", on_accent="#ffffff", good="#1f9d55", warn="#c77700",
                     bar="#2f3542", light=True),
 })
-# Blue is already defined above
 
 PICKER = ["Red", "Blue", "Green", "Purple", "Orange", "Yellow", "Black", "White", "Gray"]
 THEME_NAMES = list(THEMES)
 
 
 def picker_name(name):
-    """The Settings theme a saved name belongs to (old themes fall back to Red)"""
     return name if name in PICKER else "Red"

@@ -1,8 +1,8 @@
 import math
 from PIL import Image, ImageDraw
 
-K = 4                       # draw at 4x, then shrink for smooth edges
-OUT = (40, 20, 10)          # default outline colour
+K = 4
+OUT = (40, 20, 10)
 
 
 def _c(d, x, y, r, fill, ol=OUT, w=3):
@@ -318,7 +318,7 @@ def jelly(d, S):
     for y in range(im.size[1]):
         for x in range(im.size[0]):
             r, g, b, a = px[x, y]
-            if a and r > 150 and g > 90:                     # recolour the honey to royal-jelly purple
+            if a and r > 150 and g > 90:
                 px[x, y] = (min(255, int(b * .6 + 150)), int(g * .45), 255, a)
 
 

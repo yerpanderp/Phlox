@@ -5,7 +5,7 @@ import time
 
 KEYEVENTF_KEYUP = 0x0002
 KEYEVENTF_SCANCODE = 0x0008
-SCAN = {1: 0x02, 2: 0x03, 3: 0x04, 4: 0x05, 5: 0x06, 6: 0x07, 7: 0x08}   # number-row keys
+SCAN = {1: 0x02, 2: 0x03, 3: 0x04, 4: 0x05, 5: 0x06, 6: 0x07, 7: 0x08}
 ULONG_PTR = ctypes.c_size_t
 
 
@@ -28,7 +28,7 @@ class INPUT(ctypes.Structure):
 
 
 def _send_scan(sc, up):
-    inp = INPUT(type=1)                                    # INPUT_KEYBOARD
+    inp = INPUT(type=1)
     inp.u.ki = KEYBDINPUT(0, sc, KEYEVENTF_SCANCODE | (KEYEVENTF_KEYUP if up else 0), 0, 0)
     ctypes.windll.user32.SendInput(1, ctypes.byref(inp), ctypes.sizeof(INPUT))
 
@@ -56,12 +56,12 @@ def roblox_active():
 class BoostMacro(threading.Thread):
     def __init__(self, get_settings, get_coconut=None):
         super().__init__(daemon=True)
-        self.get = get_settings          # returns (slots[7] bools, intervals[7] seconds)
+        self.get = get_settings
         self.get_coconut = get_coconut
         self.coconut_next = 0.0
         self.always_on = False
         self.running = False
-        self.waiting = False             # running, but Roblox isn't the active window
+        self.waiting = False
         self.stop_evt = threading.Event()
         self.next_due = [0.0] * 7
 
@@ -93,7 +93,7 @@ class BoostMacro(threading.Thread):
                         press(coco_slot)
                     self.coconut_next = now + max(0.2, float(coco["every"]))
                 for i in range(7):
-                    if not slots[i] or (i + 1) == coco_slot:     # that slot belongs to the coconut
+                    if not slots[i] or (i + 1) == coco_slot:
                         continue
                     if now >= self.next_due[i]:
                         if active:
