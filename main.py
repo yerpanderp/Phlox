@@ -26,7 +26,7 @@ from overlay_render import Renderer, KEY, flatten_on_key, smiley_banner
 from macro import BoostMacro, roblox_active
 
 APP_NAME = "Phlox"
-VERSION = "V1.4.1"
+VERSION = "V1.4.2"
 CREDIT = "Made by: YerpandDerp and Wynox"
 WATERMARK = CREDIT
 MAX_FPS = 15
@@ -131,8 +131,8 @@ DEFAULTS = dict(
                 red_petal=True, pink_petal=True, baby_love=True, morphs=True, morph_min=1,
                 need_mother=False, inspire=True, inspire_min=1, dark_heat=False, dark_heat_min=10,
                 haste=False, haste_min=1, melody=False,
-                banner=True, voice=True),
-    macro=dict(hotkey=dict(vk=0x70, mods=0, label="F1"), slots=[True] * 7, intervals=[1.0] * 7,
+                banner=True, voice=True, scorch_only=False),
+    macro=dict(hotkey=dict(vk=0x70, mods=0, label="F1"), scorch_only=False, slots=[True] * 7, intervals=[1.0] * 7,
                indicator=True,
                coconut=dict(enabled=False, slot=7, at=6.0, until10=True, every=1.0)),
     flash_marks=True,
@@ -143,6 +143,7 @@ DEFAULTS = dict(
     warn_at={b["id"]: b["warn"] for b in BUFFS if b["voice"] and b["kind"] == "timer" and b["warn"]},
     morph_tiles=3,
     show_tiles=True,
+    hide_hotkey=None,
     layout=dict(mode="auto", pos={}, size={}, snap=True),
 )
 RESOLUTIONS = ["Auto", "1280x720", "1366x768", "1600x900", "1920x1080", "2560x1440", "3840x2160"]
@@ -394,9 +395,11 @@ VK_F6 = 0x75
 
 
 class HotkeyThread(threading.Thread):
-    def __init__(self, vk, mods, out_q, macro_vk=None, macro_mods=0):
+    def __init__(self, vk, mods, out_q, macro_vk=None, macro_mods=0, hide=None):
         super().__init__(daemon=True)
         self.vk, self.mods, self.out_q = vk, mods, out_q
+        self.hide = hide
+        self.hide_ok = None
         self.macro_vk, self.macro_mods = macro_vk, macro_mods
         self.tid = None
         self.ok = None
@@ -409,11 +412,14 @@ class HotkeyThread(threading.Thread):
         user32.RegisterHotKey(None, 4, MOD_NOREPEAT, VK_F6)
         if self.macro_vk:
             self.macro_ok = bool(user32.RegisterHotKey(None, 3, self.macro_mods | MOD_NOREPEAT, self.macro_vk))
+        if self.hide:
+            self.hide_ok = bool(user32.RegisterHotKey(None, 5, int(self.hide["mods"]) | MOD_NOREPEAT,
+                                                      int(self.hide["vk"])))
         msg = wt.MSG()
         while user32.GetMessageW(ctypes.byref(msg), None, 0, 0) > 0:
             if msg.message == WM_HOTKEY:
-                self.out_q.put({1: ("toggle",), 2: ("report",), 3: ("macro",), 4: ("record",)}.get(msg.wParam, ("none",)))
-        for i in (1, 2, 3, 4):
+                self.out_q.put({1: ("toggle",), 2: ("report",), 3: ("macro",), 4: ("record",), 5: ("hide",)}.get(msg.wParam, ("none",)))
+        for i in (1, 2, 3, 4, 5):
             user32.UnregisterHotKey(None, i)
 
     def stop(self):
@@ -1494,6 +1500,7 @@ class App:
         self.icon_imgs = {}
         self.shell = None
         self.macro = BoostMacro(self._macro_settings, self._coconut_need)
+        self.macro.gate = self._macro_gate
         self.macro.always_on = bool(self.s.get("keep_pressing", False))
         self.macro.start()
         self.editor = None
@@ -1546,9 +1553,9 @@ class App:
         return self.icon_imgs[k]
 
     TABS = [("Home", None), None, ("Indicators", None), ("Lineup", None), None, ("Layout", None), None,
-            ("Hotbar", None), ("Misc", None), None, ("Settings", None)]
+            ("Hotbar", None), None, ("Settings", None)]
     TAB_ICONS = {"Home": "home", "Indicators": "bolt", "Lineup": "target", "Layout": "layout-grid",
-                 "Hotbar": "keyboard", "Misc": "dots", "Settings": "settings"}
+                 "Hotbar": "keyboard", "Settings": "settings"}
 
     def _decor_img(self, i, size):
         im = ImageTk.PhotoImage(decor.sprite(self.s.get("theme", "Classic Red"), i, size))
@@ -1623,7 +1630,6 @@ class App:
         self._build_lineup_page(self.pages["Lineup"])
         self._build_layout_page(self.pages["Layout"])
         self._build_hotbar_page(self.pages["Hotbar"])
-        self._build_misc_page(self.pages["Misc"])
         self._build_settings_page(self.pages["Settings"])
         self.show_tab(tab if tab in self.pages else "Home")
 
@@ -2328,10 +2334,11 @@ class App:
             title, sub = ("Tracking", "%s to stop" % hk) if on else ("Start tracking", hk)
         elif k == "macro":
             on = self.macro.running
-            base = C_YELLOW if (on and self.macro.waiting) else C_RED_HI
+            g = getattr(self.macro, "gated", False)
+            base = C_YELLOW if (on and (self.macro.waiting or g)) else C_RED_HI
             if on:
                 title, sub = ("Macro waiting", "click into Roblox") if self.macro.waiting else \
-                    ("Macro running", "%s to stop" % mk)
+                    ("Macro waiting", "for scorch") if g else ("Macro running", "%s to stop" % mk)
             else:
                 title, sub = "Start macro", mk
         else:
@@ -2417,7 +2424,8 @@ class App:
         if not hasattr(self, "home_btns"):
             return
         self._pulse += 1
-        key = (self.tracking, self.macro.running, self.macro.waiting, self.s.get("show_tiles", True),
+        key = (self.tracking, self.macro.running, self.macro.waiting, getattr(self.macro, "gated", False),
+               self.s.get("show_tiles", True),
                self.s["hotkey"]["label"], self.s["macro"]["hotkey"]["label"], len(self.tile_keys()),
                self._pulse // 2 if (self.tracking or self.macro.running) else 0)
         if key != self._home_seen and self._tab_open == "Home":
@@ -2504,30 +2512,6 @@ class App:
         Check(r, bool(self.s.get("voice_away", False)), command=lambda v: self._set("voice_away", bool(v)),
               size=22).pack(side="right")
 
-        self._head(inner, "Indicator style")
-        sty = tk.Frame(inner, bg=C_PANEL)
-        sty.pack(fill="x")
-        self._style_imgs = []
-        self._style_cards = {}
-        for i, (key, label) in enumerate((("classic", "Classic"), ("ring", "Ring"), ("square", "Square ring"))):
-            sty.columnconfigure(i, weight=1, uniform="s")
-            on = self.s.get("tile_style", "classic") == key
-            card = RoundCard(sty, outline=C_RED if on else C_LINE, width=2 if on else 1)
-            card.grid(row=0, column=i, sticky="ew", padx=(0 if i == 0 else 4, 0 if i == 2 else 4))
-            card.config(cursor="hand2")
-            f = card.inner
-            f.config(cursor="hand2")
-            im = self._style_preview(key)
-            self._style_imgs.append(im)
-            a = tk.Label(f, image=im, bg=C_CARD, cursor="hand2")
-            a.pack(pady=(8, 2))
-            b = tk.Label(f, text=label, bg=C_CARD, fg=C_WHITE if on else C_MUTED, font=(FONT_BODY, 9, "bold"),
-                         cursor="hand2")
-            b.pack(pady=(0, 7))
-            for wdg in (card, f, a, b):
-                wdg.bind("<Button-1>", lambda e, k=key: self._set_style(k))
-            self._style_cards[key] = (card, b)
-
         h = self._head(inner, "Buffs", reset=self._reset_buffs)
         tk.Label(h, text="·  drag  ⋮⋮  to change the order", bg=C_PANEL, fg=C_DIM, font=(FONT_BODY, 8)).pack(
             side="left", padx=(2, 0))
@@ -2544,26 +2528,6 @@ class App:
         self._seg(r, list(range(1, MAX_MORPH_TILES + 1)), int(self.s.get("morph_tiles", 3)),
                   lambda v: self._set_morph_tiles(int(v)), w=22).pack(side="right")
 
-        self._head(inner, "Detection")
-        db = self._card_box(inner)
-        r = self._row(db)
-        self._label(r, "Read buffs from", "Monitor: if Phlox can't find Roblox")
-        self._seg(r, ["Roblox", "Monitor"], "Monitor" if self.s["capture"] == "monitor" else "Roblox",
-                  lambda v: (self._set("capture", "monitor" if v == "Monitor" else "window"),
-                             self._paint_res_row())).pack(side="right")
-        r = self._row(db, last=True)
-        _f, self.res_lbl, self.res_sub = self._label(r, "Monitor resolution", "Used when reading from Monitor")
-        cur = self.s.get("resolution", "Auto")
-        Dropdown(r, "", RESOLUTIONS, cur if cur in RESOLUTIONS else "Auto", self._set_res).pack(side="right")
-        self._paint_res_row()
-
-        lb = self._card_box(inner, pady=(12, 8))
-        lr = tk.Frame(lb, bg=C_CARD, padx=12, pady=8)
-        lr.pack(fill="x")
-        tk.Label(lr, text="To customize your indicators, go to Layout.", bg=C_CARD, fg=C_WHITE,
-                 font=(FONT_BODY, 9)).pack(side="left")
-        Pill(lr, "Open Layout  →", command=lambda: self.show_tab("Layout"), w=128, h=28, parent_bg=C_CARD,
-             font=(FONT_BODY, 9, "bold")).pack(side="right")
 
     def buff_ids(self):
         ids = [b["id"] for b in BUFFS]
@@ -2904,6 +2868,10 @@ class App:
         r = self._row(box)
         self._label(r, "Voice", "Says \"go for smiley\" out loud")
         Check(r, bool(L.get("voice", True)), command=lambda v: self._lu("voice", v), size=22).pack(side="right")
+        r = self._row(box)
+        self._label(r, "Only during scorch", "Waits for Scorching Star to pop, then tells you for the next 45s")
+        Check(r, bool(L.get("scorch_only", False)), command=lambda v: self._lu("scorch_only", bool(v)),
+              size=22).pack(side="right")
         r = self._row(box, last=True)
         self._label(r, "Try the banner")
         Pill(r, "Preview", command=self._preview_banner, w=90, h=26, parent_bg=C_CARD,
@@ -2985,23 +2953,10 @@ class App:
         self.snap_row = r.master
         self._label(r, "Snap to grid")
         Check(r, bool(self.s["layout"].get("snap", True)), command=self._set_snap, size=22).pack(side="right")
-        r = self._row(box, h=RH)
+        r = self._row(box, last=True, h=RH)
         self._label(r, "Hide indicators when you leave Roblox", "They come back when you click into Roblox")
         Check(r, bool(self.s.get("hide_away", True)), command=lambda v: self._set("hide_away", bool(v)),
               size=22).pack(side="right")
-        n_mon = 1
-        try:
-            with mss.mss() as sct:
-                mons = sct.monitors[1:]
-            n_mon = len(mons)
-            opts = ["%d: %dx%d" % (i + 1, m["width"], m["height"]) for i, m in enumerate(mons)]
-        except Exception:
-            opts = ["1"]
-        self.mon_opts = opts
-        r = self._row(box, last=True, h=RH)
-        self._label(r, "Monitor")
-        cur = opts[max(0, min(n_mon - 1, int(self.s["monitor"]) - 1))]
-        Dropdown(r, "", opts, cur, self._set_monitor).pack(side="right")
 
         h = self._head(inner, "Automatic placement", top=16)
         self.auto_note = tk.Label(h, text="·  only used with Auto", bg=C_PANEL, fg=C_DIM, font=(FONT_BODY, 8))
@@ -3016,7 +2971,29 @@ class App:
         tk.Frame(self.auto_box, bg=C_CARD, height=10).pack()
 
         self._head(inner, "Style", top=16)
-        sb = self._card_box(inner)
+        sty = tk.Frame(inner, bg=C_PANEL)
+        sty.pack(fill="x")
+        self._style_imgs = []
+        self._style_cards = {}
+        for i, (key, label) in enumerate((("classic", "Classic"), ("ring", "Ring"), ("square", "Square ring"))):
+            sty.columnconfigure(i, weight=1, uniform="s")
+            on = self.s.get("tile_style", "classic") == key
+            card = RoundCard(sty, outline=C_RED if on else C_LINE, width=2 if on else 1)
+            card.grid(row=0, column=i, sticky="ew", padx=(0 if i == 0 else 4, 0 if i == 2 else 4))
+            card.config(cursor="hand2")
+            f = card.inner
+            f.config(cursor="hand2")
+            im = self._style_preview(key)
+            self._style_imgs.append(im)
+            a = tk.Label(f, image=im, bg=C_CARD, cursor="hand2")
+            a.pack(pady=(8, 2))
+            b = tk.Label(f, text=label, bg=C_CARD, fg=C_WHITE if on else C_MUTED, font=(FONT_BODY, 9, "bold"),
+                         cursor="hand2")
+            b.pack(pady=(0, 7))
+            for wdg in (card, f, a, b):
+                wdg.bind("<Button-1>", lambda e, k=key: self._set_style(k))
+            self._style_cards[key] = (card, b)
+        sb = self._card_box(inner, pady=(8, 0))
         for i, (lbl, key, a, b, fmt) in enumerate([("Size", "tile", 20, 150, "{}px"),
                                                     ("Opacity", "opacity", 30, 100, "{}%")]):
             sl = Slider(sb, lbl, a, b, self.s[key], lambda v, k=key: self._set(k, v), fmt=fmt)
@@ -3120,11 +3097,43 @@ class App:
                                              "Careful: it will also type 1-7 into chat, Discord or any app you click into")
         self.keep_sub.config(fg=C_YELLOW)
         Check(r, bool(self.s.get("keep_pressing", False)), command=self._set_keep, size=22).pack(side="right")
+        r = self._row(ob)
+        self._label(r, "Only during scorch", "Presses your slots for 45s after Scorching Star pops, then waits")
+        Check(r, bool(self.s["macro"].get("scorch_only", False)),
+              command=lambda v: (self.s["macro"].__setitem__("scorch_only", bool(v)), self.save_soon()),
+              size=22).pack(side="right")
         r = self._row(ob, last=True)
         self._label(r, "Show \"MACRO ON\" above the indicators")
         Check(r, bool(self.s["macro"].get("indicator", True)), command=self._set_indicator, size=22).pack(side="right")
+        self._build_coconut(inner)
         self._paint_keep()
         self._paint_macro()
+
+    def _build_coconut(self, inner):
+        c = self._coconut_cfg()
+        self._head(inner, "Coconut for Haste", reset=self._reset_coconut)
+        box = self._card_box(inner)
+        r = self._row(box)
+        tk.Label(r, image=self.icon_small("haste", 22), bg=C_CARD).pack(side="left", padx=(0, 10))
+        self._label(r, "Use Coconut for Haste", "Drops a coconut to keep Haste going - catching it is up to you")
+        Check(r, bool(c["enabled"]), command=lambda v: self._set_coconut("enabled", bool(v)), size=22).pack(side="right")
+        r = self._row(box)
+        self._label(r, "Coconut is in slot")
+        self._seg(r, list(range(1, 8)), int(c.get("slot", 7)), lambda v: self._set_coconut("slot", int(v)),
+                  w=22).pack(side="right")
+        r = self._row(box)
+        self._label(r, "Use when Haste has this much left")
+        ent, _ = self._numbox(r, "%gs" % c["at"], lambda var, fix: self._set_coconut_num("at", var, 0.5, 20, float, fix))
+        ent.pack(side="right")
+        r = self._row(box)
+        self._label(r, "Also use when Haste isn't x10")
+        Check(r, bool(c["until10"]), command=lambda v: self._set_coconut("until10", bool(v)), size=22).pack(side="right")
+        r = self._row(box, last=True)
+        self._label(r, "Use every")
+        ent, _ = self._numbox(r, "%gs" % c["every"], lambda var, fix: self._set_coconut_num("every", var, 0.2, 30, float, fix))
+        ent.pack(side="right")
+        tk.Label(inner, text="Needs the hotbar macro running and tracking on, with Haste ticked.", bg=C_PANEL,
+                 fg=C_DIM, font=(FONT_BODY, 8), anchor="w").pack(fill="x", pady=(6, 0), padx=2)
 
     def _set_keep(self, v):
         self.s["keep_pressing"] = bool(v)
@@ -3195,34 +3204,6 @@ class App:
         if fix:
             var.set("%gs" % self.s["macro"]["intervals"][i])
 
-    def _build_misc_page(self, page):
-        inner = self._scroll_area(page)
-        c = self._coconut_cfg()
-        self._head(inner, "Coconut for Haste", reset=self._reset_coconut, top=0)
-        box = self._card_box(inner)
-        r = self._row(box)
-        tk.Label(r, image=self.icon_small("haste", 22), bg=C_CARD).pack(side="left", padx=(0, 10))
-        self._label(r, "Use Coconut for Haste", "Drops a coconut to keep Haste going - catching it is up to you")
-        Check(r, bool(c["enabled"]), command=lambda v: self._set_coconut("enabled", bool(v)), size=22).pack(side="right")
-        r = self._row(box)
-        self._label(r, "Coconut is in slot")
-        self._seg(r, list(range(1, 8)), int(c.get("slot", 7)), lambda v: self._set_coconut("slot", int(v)),
-                  w=22).pack(side="right")
-        r = self._row(box)
-        self._label(r, "Use when Haste has this much left")
-        ent, _ = self._numbox(r, "%gs" % c["at"], lambda var, fix: self._set_coconut_num("at", var, 0.5, 20, float, fix))
-        ent.pack(side="right")
-        r = self._row(box)
-        self._label(r, "Also use when Haste isn't x10")
-        Check(r, bool(c["until10"]), command=lambda v: self._set_coconut("until10", bool(v)), size=22).pack(side="right")
-        r = self._row(box, last=True)
-        self._label(r, "Use every")
-        ent, _ = self._numbox(r, "%gs" % c["every"], lambda var, fix: self._set_coconut_num("every", var, 0.2, 30, float, fix))
-        ent.pack(side="right")
-        tk.Label(inner, text="Needs the hotbar macro running and tracking on, with Haste ticked.", bg=C_PANEL,
-                 fg=C_DIM, font=(FONT_BODY, 8), anchor="w").pack(fill="x", pady=(6, 0), padx=2)
-        tk.Label(inner, text="Coming soon", bg=C_PANEL, fg=C_DIM, font=(FONT_BODY, 10, "bold")).pack(pady=(26, 10))
-
     def _reset_coconut(self):
         self.s["macro"]["coconut"] = json.loads(json.dumps(DEFAULTS["macro"]["coconut"]))
         self.save_soon()
@@ -3243,7 +3224,7 @@ class App:
         self.hk_pill.pack(side="right")
         self.hk_lbl = tk.Label(r, text=self.s["hotkey"]["label"], bg=C_CARD, fg=C_RED_HI, font=(FONT_HEAVY, 11))
         self.hk_lbl.pack(side="right", padx=10)
-        r = self._row(box, last=True)
+        r = self._row(box)
         _f, _l, self.mk_err = self._label(r, "Start / stop hotbar macro", " ")
         self.mk_err.config(fg=C_RED_HI)
         self.mk_err.pack_forget()
@@ -3253,6 +3234,22 @@ class App:
         self.mk_lbl = tk.Label(r, text=self.s["macro"]["hotkey"]["label"], bg=C_CARD, fg=C_RED_HI,
                                font=(FONT_HEAVY, 11))
         self.mk_lbl.pack(side="right", padx=10)
+        r = self._row(box, last=True)
+        _f, _l, self.hd_err = self._label(r, "Show / hide indicators", " ")
+        self.hd_err.config(fg=C_RED_HI)
+        self.hd_err.pack_forget()
+        self.hd_pill = Pill(r, "Change", command=self._rebind_hide, w=80, h=26, parent_bg=C_CARD,
+                            font=(FONT_BODY, 9, "bold"))
+        self.hd_pill.pack(side="right")
+        hd = self.s.get("hide_hotkey")
+        self.hd_lbl = tk.Label(r, text=hd["label"] if hd else "None", bg=C_CARD,
+                               fg=C_RED_HI if hd else C_DIM, font=(FONT_HEAVY, 11))
+        self.hd_lbl.pack(side="right", padx=10)
+        self.hd_clear = tk.Label(r, text="clear", bg=C_CARD, fg=C_DIM, font=(FONT_BODY, 8, "underline"),
+                                 cursor="hand2")
+        self.hd_clear.bind("<Button-1>", lambda e: self._clear_hide_key())
+        if hd:
+            self.hd_clear.pack(side="right")
 
         self._head(inner, "Updates")
         box = self._card_box(inner)
@@ -3268,6 +3265,29 @@ class App:
         self._head(inner, "Detection", reset=self._reset_detection)
         box = self._card_box(inner)
         self.det_sliders = {}
+        r = self._row(box)
+        self._label(r, "Read buffs from", "Monitor: if Phlox can't find Roblox")
+        self._seg(r, ["Roblox", "Monitor"], "Monitor" if self.s["capture"] == "monitor" else "Roblox",
+                  lambda v: (self._set("capture", "monitor" if v == "Monitor" else "window"),
+                             self._paint_res_row())).pack(side="right")
+        r = self._row(box)
+        _f, self.res_lbl, self.res_sub = self._label(r, "Monitor resolution", "Used when reading from Monitor")
+        cur = self.s.get("resolution", "Auto")
+        Dropdown(r, "", RESOLUTIONS, cur if cur in RESOLUTIONS else "Auto", self._set_res).pack(side="right")
+        self._paint_res_row()
+        n_mon = 1
+        try:
+            with mss.mss() as sct:
+                mons = sct.monitors[1:]
+            n_mon = len(mons)
+            opts = ["%d: %dx%d" % (i + 1, m["width"], m["height"]) for i, m in enumerate(mons)]
+        except Exception:
+            opts = ["1"]
+        self.mon_opts = opts
+        r = self._row(box)
+        self._label(r, "Monitor", "Where your indicators show")
+        cur = opts[max(0, min(n_mon - 1, int(self.s["monitor"]) - 1))]
+        Dropdown(r, "", opts, cur, self._set_monitor).pack(side="right")
         sl = Slider(box, "Scans per second", 4, MAX_FPS, min(MAX_FPS, int(self.s["fps"])),
                     lambda v: self._set("fps", int(v)))
         sl.pack(fill="x", padx=12, pady=(6, 2))
@@ -3330,16 +3350,17 @@ class App:
     def _reset_hotkeys(self):
         self.s["hotkey"] = dict(DEFAULTS["hotkey"])
         self.s["macro"]["hotkey"] = dict(DEFAULTS["macro"]["hotkey"])
+        self.s["hide_hotkey"] = None
         self.save_soon()
         self._start_hotkey()
         self._rebuild()
 
     def _reset_detection(self):
-        self.s["fps"] = DEFAULTS["fps"]
-        self.s["strictness"] = DEFAULTS["strictness"]
+        for k in ("fps", "strictness", "capture", "resolution", "monitor", "adaptive_scan"):
+            if k in DEFAULTS:
+                self.s[k] = DEFAULTS[k]
         self.save_soon()
-        self.det_sliders["fps"].set_value(self.s["fps"])
-        self.det_sliders["strictness"].set_value(0)
+        self._rebuild()
 
     PRESET_SKIP = ("presets", "win", "tour_done")
 
@@ -3509,13 +3530,17 @@ class App:
             self.hotkey.join(timeout=0.5)
         hk = self.s["hotkey"]
         mk = self.s["macro"]["hotkey"]
-        self.hotkey = HotkeyThread(int(hk["vk"]), int(hk["mods"]), self.q, int(mk["vk"]), int(mk["mods"]))
+        self.hotkey = HotkeyThread(int(hk["vk"]), int(hk["mods"]), self.q, int(mk["vk"]), int(mk["mods"]),
+                                   self.s.get("hide_hotkey"))
         self.hotkey.start()
         self.root.after(300, self._check_hotkey)
 
     def _check_hotkey(self):
         if self.hotkey.ok is False:
             self.hint.config(text="hotkey %s is used by another app - pick a different one" % self.s["hotkey"]["label"])
+        elif self.hotkey.hide_ok is False:
+            self.hint.config(text="hide key %s is used by another app - pick a different one"
+                                  % self.s["hide_hotkey"]["label"])
         elif self.hotkey.macro_ok is False:
             self.hint.config(text="macro key %s is used by another app - pick a different one"
                                   % self.s["macro"]["hotkey"]["label"])
@@ -3556,6 +3581,9 @@ class App:
             return None
         if same(hk, other):
             return "Already used for " + other_name
+        hide = self.s.get("hide_hotkey")
+        if hide and mine is not hide and same(hk, hide):
+            return "Already used for Show / hide indicators"
         if not hk["mods"] and 0x31 <= int(hk["vk"]) <= 0x37:
             return "This is a hotbar key"
         if not hk["mods"] and int(hk["vk"]) == VK_F6:
@@ -3610,9 +3638,38 @@ class App:
             self._paint_macro()
         self._capture_key(self.mk_pill, done)
 
+    def _rebind_hide(self):
+        def done(hk):
+            same = lambda a, b: int(a["vk"]) == int(b["vk"]) and int(a["mods"]) == int(b["mods"])
+            if same(hk, self.s["hotkey"]):
+                bad = "Already used for Start / stop tracking"
+            elif same(hk, self.s["macro"]["hotkey"]):
+                bad = "Already used for Start / stop hotbar macro"
+            else:
+                bad = self._hotkey_problem(hk, self.s.get("hide_hotkey") or dict(vk=-1, mods=-1), self.s["hotkey"], "")
+            if bad:
+                self._hotkey_error(self.hd_err, bad)
+                return
+            self.hd_err.pack_forget()
+            self.s["hide_hotkey"] = hk
+            self.save_soon()
+            self.hd_lbl.config(text=hk["label"], fg=C_RED_HI)
+            self.hd_clear.pack(side="right", before=self.hd_lbl)
+            self._start_hotkey()
+        self._capture_key(self.hd_pill, done)
+
+    def _clear_hide_key(self):
+        self.s["hide_hotkey"] = None
+        self.save_soon()
+        self.hd_lbl.config(text="None", fg=C_DIM)
+        self.hd_clear.pack_forget()
+        self._start_hotkey()
+
     def _update_lineup(self):
         L = self.s["lineup"]
         res = evaluate_lineup(self.state, L) if (self.tracking and L["enabled"]) else None
+        if res and L.get("scorch_only") and self.state.get("_scorch", 0) <= 0:
+            res = dict(res, ready=False, scorch_wait=True)
         self.lineup = res
         ready = bool(res and res["ready"])
         now = time.time()
@@ -3626,7 +3683,7 @@ class App:
         key = None if res is None else (res["ready"], res["met"], res["total"],
                                         None if res["valid_for"] is None else round(res["valid_for"], 1),
                                         tuple((p[0], p[1], p[2]) for p in res["parts"]))
-        key = (L["enabled"], key)
+        key = (L["enabled"], key, bool(res and res.get("scorch_wait")))
         if key == self._lu_seen:
             return
         self._lu_seen = key
@@ -3646,6 +3703,9 @@ class App:
                 self.lu_status.config(text="Ready", fg=C_GREEN)
                 vf = res["valid_for"]
                 self.lu_sub.config(text="Lineup good for %.1fs" % vf if vf is not None else "Lineup ready")
+            elif res.get("scorch_wait") and res["met"] == res["total"]:
+                self.lu_status.config(text="Waiting for scorch", fg=C_YELLOW)
+                self.lu_sub.config(text="Lineup is good - goes off when Scorching Star pops")
             else:
                 self.lu_status.config(text="Not ready", fg=C_YELLOW if res["met"] else C_DIM)
                 missing = [p[0] for p in res["parts"] if not p[1]]
@@ -3713,6 +3773,11 @@ class App:
         self._bn_img = ImageTk.PhotoImage(flatten_on_key(img))
         self.bn_lbl.configure(image=self._bn_img)
         self.bn.geometry("%dx%d+%d+%d" % (img.width, img.height, x, y))
+
+    def _macro_gate(self):
+        if not self.s["macro"].get("scorch_only"):
+            return True
+        return self.tracking and self.state.get("_scorch", 0) > 0
 
     def _macro_settings(self):
         m = self.s["macro"]
@@ -3786,7 +3851,9 @@ class App:
             if self.macro.running:
                 self.macro_pill.set(text="Stop", bg=C_ACT_BG, fg=C_ACT_FG, hover=C_ACT_HOV)
                 w = self.macro.waiting
-                self.macro_status.config(text="Waiting for Roblox" if w else "Running", fg=C_YELLOW if w else C_GREEN)
+                g = getattr(self.macro, "gated", False)
+                self.macro_status.config(text="Waiting for Roblox" if w else "Waiting for scorch" if g else "Running",
+                                         fg=C_YELLOW if (w or g) else C_GREEN)
             else:
                 self.macro_pill.set(text="Start", bg=C_RED, fg=C_ON, hover=C_RED_HI)
                 self.macro_status.config(text="Off · " + self.s["macro"]["hotkey"]["label"], fg=C_MUTED)
@@ -4098,6 +4165,10 @@ class App:
             m = next((m for m in MORPHS if m["id"] == bid), None)
             if m:
                 self.voice.say(m["voice"])
+        elif kind == "pop":
+            b = BUF_BY_ID.get(bid)
+            if b and b["voice"]:
+                self.voice.say(b["voice"])
         elif kind == "warn":
             b = BUF_BY_ID.get(bid)
             if b and b["voice"]:
@@ -4180,7 +4251,7 @@ class App:
             self._paint_dots()
         except Exception:
             traceback.print_exc()
-        ms = (self.macro.running, self.macro.waiting)
+        ms = (self.macro.running, self.macro.waiting, getattr(self.macro, "gated", False))
         if ms != getattr(self, "_macro_seen", None):
             self._macro_seen = ms
             self._paint_macro()
@@ -4189,6 +4260,8 @@ class App:
                 item = self.q.get_nowait()
                 if item[0] == "toggle":
                     self.toggle()
+                elif item[0] == "hide":
+                    self.toggle_tiles()
                 elif item[0] == "record":
                     self.toggle_recording()
                 elif item[0] == "report":

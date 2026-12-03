@@ -1,4 +1,4 @@
-PHLOX  V1.4.1
+PHLOX  V1.4.2
 Made by: YerpandDerp and Wynox
 =================================================
 
@@ -127,6 +127,18 @@ IF SOMETHING ISN'T DETECTED
   read. 6-8 is still accurate and uses less CPU; 10 is the default.
   Unticking X-Flame and Scorching Star also skips reading the bottom of
   the screen.
+
+NEW IN V1.4.2
+- Works with Windows HDR: if the buff icons look washed out or too dark to
+  Phlox, it corrects the colours by itself.
+- Fixed the in-app updater not installing updates.
+- Fixed Haste going blank for a while when other buffs pushed it along the bar.
+- Scorching Star pop detection (says "scorch"). Lineup and Hotbar both have
+  an "Only during scorch" option: smiley alerts / key presses only for the
+  45s after it pops.
+- New hotkey to show / hide your indicators (Settings > Hotkeys, no default).
+- Tidier menus: all screen and detection settings are in Settings >
+  Detection, indicator style is on Layout, Coconut for Haste is on Hotbar.
 
 NEW IN V1.4.1
 - Tiles snap together: turn an indicator off and the rest close the gap

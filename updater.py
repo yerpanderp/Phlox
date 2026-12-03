@@ -126,23 +126,33 @@ class Updater:
     def _write_helper(work, src, dst):
         pid = os.getpid()
         bat = os.path.join(work, "apply_update.bat")
+        log = os.path.join(work, "update.log")
         lines = [
             "@echo off",
+            "chcp 65001 >nul",
             ":wait",
-            'tasklist /FI "PID eq %d" 2>nul | find "%d" >nul && (timeout /t 1 /nobreak >nul & goto wait)' % (pid, pid),
-            'robocopy "%s\\_internal" "%s\\_internal" /MIR /R:5 /W:1 /NFL /NDL /NJH /NJS /NP >nul' % (src, dst),
-            'robocopy "%s" "%s" /XD _internal /R:5 /W:1 /NFL /NDL /NJH /NJS /NP >nul' % (src, dst),
+            'tasklist /FI "PID eq %d" 2>nul | find "%d" >nul || goto copy' % (pid, pid),
+            "ping -n 2 127.0.0.1 >nul",
+            "goto wait",
+            ":copy",
+            'robocopy "%s\\_internal" "%s\\_internal" /MIR /R:5 /W:1 /NP >"%s" 2>&1' % (src, dst, log),
+            'if errorlevel 8 goto fail',
+            'robocopy "%s" "%s" /XD _internal /R:5 /W:1 /NP >>"%s" 2>&1' % (src, dst, log),
+            'if errorlevel 8 goto fail',
             'start "" "%s\\Phlox.exe"' % dst,
             'cd /d "%TEMP%"',
             'rmdir /s /q "%s" >nul 2>nul' % work,
+            "exit /b 0",
+            ":fail",
+            'start "" "%s\\Phlox.exe"' % dst,
         ]
-        with open(bat, "w", encoding="utf-8") as f:
-            f.write("\r\n".join(lines) + "\r\n")
+        with open(bat, "w", encoding="utf-8", newline="\r\n") as f:
+            f.write("\n".join(lines) + "\n")
         return bat
 
     def launch_helper(self):
         if self.state != "ready" or not self._bat:
             return False
-        flags = 0x08000000 | 0x00000008
+        flags = 0x08000000 | 0x00000200
         subprocess.Popen(["cmd", "/c", self._bat], creationflags=flags, close_fds=True)
         return True

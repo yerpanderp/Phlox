@@ -62,6 +62,8 @@ class BoostMacro(threading.Thread):
         self.always_on = False
         self.running = False
         self.waiting = False
+        self.gate = None
+        self.gated = False
         self.stop_evt = threading.Event()
         self.next_due = [0.0] * 7
 
@@ -92,11 +94,13 @@ class BoostMacro(threading.Thread):
                     if active:
                         press(coco_slot)
                     self.coconut_next = now + max(0.2, float(coco["every"]))
+                ok = self.gate() if self.gate else True
+                self.gated = not ok
                 for i in range(7):
                     if not slots[i] or (i + 1) == coco_slot:
                         continue
                     if now >= self.next_due[i]:
-                        if active:
+                        if active and ok:
                             press(i + 1)
                         self.next_due[i] = now + max(0.05, float(iv[i]))
             except Exception:

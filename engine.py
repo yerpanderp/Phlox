@@ -18,10 +18,11 @@ BUFFS = [
     dict(id="field_boost",    name="Pepper Boost", dur=15 * 60, kind="timer", stack=True, voice="pepper boost", warn=30),
     dict(id="super_smoothie", name="Super Smoothie",     dur=20 * 60, kind="timer", stack=False, voice="smoothie",  warn=30),
     dict(id="x_flame",        name="X-Flame",            dur=None, kind="ability", stack=False, voice=None, warn=None, cap=25, cd=20),
-    dict(id="scorching_star", name="Scorching Star",     dur=None, kind="ability", stack=False, voice=None, warn=None, cap=30, cd=60),
+    dict(id="scorching_star", name="Scorching Star",     dur=None, kind="ability", stack=False, voice="scorch", warn=None, cap=30, cd=60),
     dict(id="dark_heat",      name="Dark Heat",          dur=None, kind="count",   stack=True,  voice=None, warn=None),
 ]
 ABILITY_IDS = ("x_flame", "scorching_star")
+SCORCH_DUR = 45.0
 MORPHS = [
     dict(id="mother_bear",  name="Mother Bear",  voice="mother bear morph"),
     dict(id="science_bear", name="Science Bear", voice="science bear morph"),
@@ -741,6 +742,9 @@ class Abilities:
         self.hist = {a: [] for a in ABILITY_IDS}
         self.cd_hist = {a: [] for a in ABILITY_IDS}
         self.seen_cd = {a: False for a in ABILITY_IDS}
+        self.pop_at = {a: None for a in ABILITY_IDS}
+        self.row_ref = {a: None for a in ABILITY_IDS}
+        self.pops = []
         self.search_t = -1e9
         self.paused = False
         self.cd = {b["id"]: b["cd"] for b in BUFFS if b["kind"] == "ability"}
@@ -841,6 +845,15 @@ class Abilities:
             return None
 
     def feed(self, band, now, glyphs):
+        before = dict(self.cd_start)
+        self._feed(band, now, glyphs)
+        for aid in ABILITY_IDS:
+            if before[aid] is None and self.cd_start[aid] is not None:
+                self.pop_at[aid] = self.cd_start[aid]
+                if now - self.cd_start[aid] < 5:
+                    self.pops.append(aid)
+
+    def _feed(self, band, now, glyphs):
         self.glyphs = glyphs
         self.paused = False
         if band is None:
@@ -877,12 +890,22 @@ class Abilities:
                     present = False
                     self.back_run[aid] = 0
                 elif left > 2.5:
-                    self.back_run[aid] = self.back_run.get(aid, 0) + 1
+                    v0 = self._read(band, best[1], best[2])
+                    if v0 is not None and v0 <= 3:
+                        self.back_run[aid] = self.back_run.get(aid, 0) + 1
+                    else:
+                        self.back_run[aid] = 0
                     if self.back_run[aid] < 8:
                         present = False
+                    else:
+                        self.seen_cd[aid] = True
             if present:
                 getattr(self, "back_run", {}).pop(aid, None)
+            if present and self.cd_start[aid] is None and self.last_seen[aid] is not None and \
+                    self._cd_check(aid, band, best[1], best[2], now):
+                continue
             if present:
+                self.row_ref[aid] = self._row_strip(band, best[1], best[2])
                 self.pos[aid] = (best[1], best[2])
                 self.last_seen[aid] = now
                 self.missing_since[aid] = None
@@ -930,16 +953,54 @@ class Abilities:
                     continue
                 if self.last_seen[aid] is None:
                     continue
+                covered = self._covered(aid, band, p)
+                if covered and self.cd_start[aid] is None:
+                    if self.missing_since[aid] is None:
+                        self.missing_since[aid] = now
+                    continue
                 if self.missing_since[aid] is None:
                     self.missing_since[aid] = now
                 elif self.cd_start[aid] is None and now - self.missing_since[aid] >= 0.8 and \
-                        (self.count[aid] is None or self.count[aid] >= self.cap[aid] - 3):
+                        (self.count[aid] is None or self.count[aid] >= self.cap[aid] - 8):
                     self.cd_start[aid] = self.missing_since[aid]
                 elif self.cd_start[aid] is not None and \
                         now - self.cd_start[aid] > self.cd[aid] + 20:
                     self.pos[aid] = None
                     self.cd_start[aid] = None
                     self.count[aid] = None
+
+    @staticmethod
+    def _row_strip(band, x, y):
+        y0, y1 = max(0, y), min(band.shape[0], y + 38)
+        left = band[y0:y1, max(0, x - 160):max(0, x - 4)]
+        right = band[y0:y1, x + 42:x + 202]
+        g = [cv2.cvtColor(np.ascontiguousarray(a), cv2.COLOR_BGR2GRAY) for a in (left, right) if a.size]
+        return g
+
+    def _covered(self, aid, band, p):
+        ref = self.row_ref.get(aid)
+        if not ref:
+            return False
+        cur = self._row_strip(band, p[0], p[1])
+        diffs = [float(np.abs(a.astype(np.int16) - b.astype(np.int16)).mean())
+                 for a, b in zip(ref, cur) if a.shape == b.shape and a.size]
+        return bool(diffs) and min(diffs) > 45
+
+    def _cd_check(self, aid, band, x, y, now):
+        cdv = self._read_cd(band, x, y)
+        if cdv is None or not 2 <= cdv <= self.cd[aid]:
+            return False
+        self.cd_hist[aid] = [(t, v) for t, v in self.cd_hist[aid] if now - t <= 3.0] + [(now, cdv)]
+        h = self.cd_hist[aid]
+        if len(h) < 3:
+            return False
+        if not all(abs((h[j][1] - (h[j + 1][0] - h[j][0])) - h[j + 1][1]) <= 1.2
+                   for j in range(len(h) - 3, len(h) - 1)):
+            return False
+        self.cd_start[aid] = now - (self.cd[aid] - cdv) - 0.5
+        self.seen_cd[aid] = True
+        self.missing_since[aid] = now
+        return True
 
     def low_ok(self, aid, cand):
         self.low_run = getattr(self, "low_run", {})
@@ -1023,6 +1084,8 @@ class Engine:
         self.grid = None
         self.grid_time = -1e9
         self.wide_time = -1e9
+        self.cal_time = -1e9
+        self.lut = None
         self.grid_hits = 0
         self.icon_px = None
         self.sens = 0.0
@@ -1337,7 +1400,7 @@ class Engine:
             free = sorted(free + [found["haste"]])
         seen = []
         for r in sorted(self.runners, key=lambda r: r["slot"]):
-            cand = [i for i in free if r["slot"] - 3 <= i <= r["slot"] + 1]
+            cand = [i for i in free if r["slot"] - 4 <= i <= r["slot"] + 4]
             if not cand:
                 continue
             i = min(cand, key=lambda i: abs(i - r["slot"]))
@@ -1355,9 +1418,16 @@ class Engine:
                 if r["k0"] is None:
                     r["k0"], r["t0"] = k, now
         self.runners = [r for r in self.runners if now - r["t"] <= 1.5]
-        has_haste = any(r["kind"] == "haste" for r in self.runners)
+        lost = [r for r in self.runners if r["kind"] == "haste" and r not in seen]
+        has_haste = any(r["kind"] == "haste" for r in seen)
         for r in sorted(self.runners, key=lambda r: r["first"]):
             if r["kind"] != "probe" or r not in seen:
+                continue
+            if lost and not has_haste:
+                old = lost.pop(0)
+                self.runners.remove(old)
+                r["kind"], r["first"] = "haste", old["first"]
+                has_haste = True
                 continue
             if r["k0"] is not None and r["k"] is not None and now - r["t0"] >= 0.6:
                 rate = (r["k"] - r["k0"]) / (now - r["t0"])
@@ -1376,8 +1446,49 @@ class Engine:
             else:
                 labels[r["slot"]] = ("coconut_haste" if r["kind"] == "coconut" else "haste?", 0.0)
 
+    def _luts(self, band):
+        x = np.arange(256, dtype=np.float32) / 255
+        out = [None]
+        for g in (1.6, 2.2, 0.7, 0.5):
+            out.append(np.clip(x ** g * 255, 0, 255).astype(np.uint8))
+        lo, hi = np.percentile(band[::4, ::4], (2, 98))
+        if hi - lo > 20 and (lo > 25 or hi < 230):
+            out.append(np.clip((np.arange(256) - lo) * 255.0 / (hi - lo), 0, 255).astype(np.uint8))
+        return out
+
+    def _best_hits(self, band):
+        best = 0
+        for sc, top, h in row_candidates(band, 20, 92):
+            if top + h > band.shape[0]:
+                continue
+            cr = find_columns(band[top:top + h], h)
+            if cr is not None:
+                best = max(best, self._grid_hits(band, (top, h, cr[0], cr[1])))
+        return best
+
+    def _calibrate(self, band, now):
+        gap = 4.0 if self.grid_hits < 3 else 60.0
+        if self.grid_hits >= 6 or now - self.cal_time < gap:
+            return
+        self.cal_time = now
+        luts = self._luts(band)
+        score = {}
+        for i, lut in enumerate(luts):
+            score[i] = self._best_hits(band if lut is None else cv2.LUT(band, lut))
+        cur = next((i for i, l in enumerate(luts) if l is not None and self.lut is not None
+                    and np.array_equal(l, self.lut)), 0)
+        best = max(score, key=lambda i: (score[i], i == cur, i == 0))
+        if best != cur and score[best] >= 3 and score[best] >= score[cur] + 2 and score[cur] <= 4:
+            self.lut = luts[best]
+            self.invalidate_grid()
+
     def feed(self, band, now):
         events = []
+        while self.abilities.pops:
+            events.append(("pop", self.abilities.pops.pop(0)))
+        self._calibrate(band, now)
+        if self.lut is not None:
+            band = cv2.LUT(band, self.lut)
         self.last_band = band
         raw_cells = self._cells(band, now)
         cells = [c if c.shape[:2] == (BASE, BASE) else cv2.resize(c, (BASE, BASE), interpolation=cv2.INTER_AREA)
@@ -1672,6 +1783,9 @@ class Engine:
         for bid, tr in list(self.tracks.items()):
             gone = now - tr.last_seen > self.LOST_AFTER
             rem = tr.remaining(now)
+            if gone and bid in WHITE_IDS and tr.confirmed and rem is not None and 0 < rem <= 4.0 \
+                    and now - tr.last_seen < 5.0:
+                gone = False
             if bid == "precise_marks":
                 cur = None if (gone or not tr.confirmed) else tr.stack
                 n = max(1, min(3, int(self.warn_at.get("precise_marks", 3) or 3)))
@@ -1730,6 +1844,8 @@ class Engine:
             st[bid] = dict(remaining=tr.remaining(now), stack=tr.stack, estimated=tr.estimated)
         st["_morph_slots"] = list(self.morph_slots)
         st.update(self.abilities.state(now))
+        p = self.abilities.pop_at.get("scorching_star")
+        st["_scorch"] = max(0.0, p + SCORCH_DUR - now) if p is not None and now - p < SCORCH_DUR else 0.0
         return st
 
     def report(self):
