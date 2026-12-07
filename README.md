@@ -22,8 +22,11 @@ Get the newest `Phlox-V*.zip` from **[Releases](https://github.com/yerpanderp/Ph
 | **Bear morphs** | Up to 3 at once, with a voice when one pops |
 | **Abilities** | X-Flame and Scorching Star counters and cooldowns |
 | **Lineup** | Tells you when your lineup is ready: "GO FOR SMILEY" |
+| **Boosts** | Honey made, honey per minute, buff uptime and drops with an uptime graph, scorch pops, X-Flame lineups and scorch statistics for every boost, saved so you can compare |
+| **Field corruption** | 1–100% from your buff bar |
+| **X-Flame timer** | Counts down to the right moment to turn your flames into dark flames |
 
-Phlox also has a hotbar macro, voice alerts, three indicator styles, custom placement, presets and themes.
+Phlox also has a hotbar macro, voice alerts with custom voice packs, three indicator styles, custom placement, presets and themes.
 
 Phlox only **reads your screen**. It doesn't touch Roblox's memory, inject anything or send anything online, apart from checking GitHub for updates. It uses about 1–2% CPU.
 
@@ -47,8 +50,10 @@ To run without building: `pip install -r requirements.txt`, then `python main.py
 | `themes.py`, `decor.py` | Colours and theme decorations |
 | `macro.py` | Hotbar macro |
 | `updater.py` | GitHub update check and in-app install |
+| `boost.py` | Boost tracking and history |
+| `honey.py` | Reads the honey counter |
 
-**Please don't hand-edit** `assets/templates`, `masks`, `abilities`, `glyphs`, `white` or `symbols`. Detection compares the screen against them.
+**Please don't hand-edit** `assets/templates`, `masks`, `abilities`, `glyphs`, `white`, `symbols` or `honey.npz`. Detection compares the screen against them.
 
 ## License
 
@@ -60,4 +65,4 @@ Phlox's code is licensed under the **GNU GPL v3** (see `LICENSE`). You can use, 
 
 - **Bee Swarm Simulator** and its buff icons belong to **Onett**. Phlox isn't affiliated with Onett or Roblox. The icon crops in `assets/` are used only so the app can recognise buffs.
 - **Fonts:** Poppins and Archivo Black, under the SIL Open Font License (`assets/fonts/OFL.txt`).
-- **Icons:** Tabler Icons, MIT (`assets/ui/LICENSE-tabler-icons.txt`).
+- **Icons:** Tabler Icons, MIT (`assets/ui/LICENSE-tabler-icons.txt`). The Discord and GitHub logos come from Simple Icons, CC0 (`assets/ui/LICENSE-simple-icons.txt`). Discord and GitHub are trademarks of their owners; Phlox isn't affiliated with them.

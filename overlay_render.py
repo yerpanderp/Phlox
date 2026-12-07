@@ -10,9 +10,22 @@ WM = "Made by: YerpandDerp and Wynox"
 SS = 2
 
 
+LIT = (255, 196, 40)
+
+
+WARN = (255, 92, 40)
+WARN_HI = (255, 160, 110)
+
+
+def _warn_fill(fill, blink):
+    t = 0.55 if blink else 0.38
+    return tuple(int(a + (b - a) * t) for a, b in zip(fill, WARN))
+
+
 class Renderer:
     STYLE = "classic"
     SHOW_TIMER = True
+    WARN_TINT = True
 
     def __init__(self, asset_dir):
         self.asset_dir = asset_dir
@@ -26,6 +39,7 @@ class Renderer:
         self._cache = {}
         self._tiles = OrderedDict()
         self._last = None
+        self.rects = {}
         self.set_theme("Classic Red")
 
     def set_theme(self, name):
@@ -95,7 +109,7 @@ class Renderer:
             q["_cd"] = (int(cdv + 0.99), int(span * max(0.0, min(1.0, 1 - cdv / (q.get("cd_total") or 1)))))
         warn = q.get("active") and q.get("warn_on")
         return (S, bool(show_name), bool(blink) if (warn or q.get("flash")) else None, Renderer.STYLE,
-                Renderer.SHOW_TIMER, tuple(sorted((k, v) for k, v in q.items())))
+                Renderer.SHOW_TIMER, Renderer.WARN_TINT, tuple(sorted((k, v) for k, v in q.items())))
 
     def tile_cached(self, spec, S, show_name, blink):
         k = ("tile",) + self._tile_key(spec, S, show_name, blink)
@@ -139,9 +153,14 @@ class Renderer:
         if spec.get("flash"):
             border = c["t_warn"] if blink else (c["t_border"] if active else c["t_border_off"])
         bw = max(3, S // 22) * k
+        fill = c["t_bg"] if active else c["t_bg_off"]
+        if warn and Renderer.WARN_TINT:
+            fill, border = _warn_fill(fill, blink), (WARN_HI if blink else WARN)
+        if spec.get("lit"):
+            border, bw = LIT, int(bw * 1.6)
+            fill = tuple(int(a * 0.8 + b * 0.2) for a, b in zip(fill, LIT))
         d.rounded_rectangle([0, 0, W * k - 1, H * k - 1], radius=max(4, S // 5) * k,
-                            fill=(c["t_bg"] if active else c["t_bg_off"]) + (255,),
-                            outline=border + (255,), width=bw)
+                            fill=fill + (255,), outline=border + (255,), width=bw)
         ic, mask = self.icon(spec["key"], S * k, active)
         img.paste(ic, (pad * k, pad * k), mask)
 
@@ -171,11 +190,13 @@ class Renderer:
         d.rounded_rectangle([x0, by, x1, by + bh2], radius=bh2 // 2, fill=c["t_bar_bg"] + (255,))
         dur, rem = spec.get("dur"), spec.get("remaining")
         if active and dur and rem is not None:
-            bar(max(0.0, min(1.0, rem / dur)), c["t_warn"] if warn else c["t_bar"])
+            bar(max(0.0, min(1.0, rem / dur)), (WARN if Renderer.WARN_TINT else c["t_warn"]) if warn else c["t_bar"])
         elif active and spec["kind"] == "ability":
             cdv, cap = spec.get("cooldown"), spec.get("cap") or 1
             frac = (1 - cdv / spec.get("cd_total", 1)) if cdv else (spec.get("stack") or 0) / cap
             bar(max(0.0, min(1.0, frac)), c["t_bar"])
+        elif active and spec["kind"] == "pct":
+            bar(max(0.0, min(1.0, (spec.get("stack") or 0) / 100.0)), c["t_bar"])
         elif active and spec["kind"] == "marks":
             st = stack or 0
             seg = (x1 - x0 + 4 * k) / 3
@@ -194,13 +215,15 @@ class Renderer:
             col = c["t_text"]
         elif spec["kind"] == "count":
             txt, col = ("x%d" % stack if stack else "x?"), c["t_text"]
+        elif spec["kind"] == "pct":
+            txt, col = ("%d%%" % stack if stack else "?%"), c["t_text"]
         elif spec["kind"] == "marks":
             st = stack or 0
             txt = "x%d" % st if st else "?"
             col = c["t_warn"] if (flash or st < 3) else c["t_text"]
         else:
             txt = self.fmt_time(rem) if Renderer.SHOW_TIMER else ""
-            col = c["t_warn"] if warn else c["t_text"]
+            col = ((255, 255, 255) if Renderer.WARN_TINT else c["t_warn"]) if warn else c["t_text"]
         if txt:
             self._text(d, (W * k / 2, ty), txt, f, col)
         if show_name:
@@ -265,9 +288,15 @@ class Renderer:
         border = (c["t_warn"] if blink else c["t_border"]) if warn else (c["t_border"] if active else c["t_border_off"])
         if spec.get("flash"):
             border = c["t_warn"] if blink else (c["t_border"] if active else c["t_border_off"])
+        fill = c["t_bg"] if active else c["t_bg_off"]
+        bw = max(3, S // 22) * k
+        if warn and Renderer.WARN_TINT:
+            fill, border = _warn_fill(fill, blink), (WARN_HI if blink else WARN)
+        if spec.get("lit"):
+            border, bw = LIT, int(bw * 1.6)
+            fill = tuple(int(a * 0.8 + b * 0.2) for a, b in zip(fill, LIT))
         d.rounded_rectangle([0, 0, W * k - 1, H * k - 1], radius=max(4, S // 5) * k,
-                            fill=(c["t_bg"] if active else c["t_bg_off"]) + (255,),
-                            outline=border + (255,), width=max(3, S // 22) * k)
+                            fill=fill + (255,), outline=border + (255,), width=bw)
         rw = max(2, S // 12) * k
         x0, y0 = pad * k + rw // 2, pad * k + rw // 2
         x1, y1 = (pad + S) * k - rw // 2, (pad + S) * k - rw // 2
@@ -276,12 +305,15 @@ class Renderer:
         stack = spec.get("stack")
         dur, rem = spec.get("dur"), spec.get("remaining")
         frac, segs = None, None
-        col = c["t_warn"] if warn else c["t_bar"]
+        col = (WARN if Renderer.WARN_TINT else c["t_warn"]) if warn else c["t_bar"]
         if active and dur and rem is not None:
             frac = max(0.0, min(1.0, rem / dur))
         elif active and spec["kind"] == "ability":
             cdv, cap = spec.get("cooldown"), spec.get("cap") or 1
             frac = max(0.0, min(1.0, (1 - cdv / spec.get("cd_total", 1)) if cdv else (stack or 0) / cap))
+            col = c["t_bar"]
+        elif active and spec["kind"] == "pct":
+            frac = max(0.0, min(1.0, (stack or 0) / 100.0))
             col = c["t_bar"]
         elif active and spec["kind"] == "marks":
             segs = stack or 0
@@ -345,13 +377,15 @@ class Renderer:
             tcol = c["t_text"]
         elif spec["kind"] == "count":
             txt, tcol = ("x%d" % stack if stack else "x?"), c["t_text"]
+        elif spec["kind"] == "pct":
+            txt, tcol = ("%d%%" % stack if stack else "?%"), c["t_text"]
         elif spec["kind"] == "marks":
             st = stack or 0
             txt = "x%d" % st if st else "?"
             tcol = c["t_warn"] if (flash or st < 3) else c["t_text"]
         else:
             txt = self.fmt_time(rem) if Renderer.SHOW_TIMER else ""
-            tcol = c["t_warn"] if warn else c["t_text"]
+            tcol = ((255, 255, 255) if Renderer.WARN_TINT else c["t_warn"]) if warn else c["t_text"]
         if txt:
             self._text(d, (W * k / 2, ty), txt, f, tcol)
         if show_name:
@@ -430,6 +464,7 @@ class Renderer:
         made = [self.tile_cached(s, S, show_name, blink) for s in specs]
         whole = ("auto", tuple(m[1] for m in made), S, cols, show_name, paused, watermark, badge, self.theme_name)
         if self._last is not None and self._last[0] == whole:
+            self.rects = self._last[2]
             return self._last[1]
         W, H, head, pos = self._auto_layout(len(made), S, cols, show_name, paused, watermark, badge)
         bhead = int(S * 0.30) * k if badge else 0
@@ -438,9 +473,12 @@ class Renderer:
                           lambda img, d: self._decorations(img, d, W, H, head, bhead, foot, S, paused, watermark,
                                                            badge))
         out = base.copy()
-        for (t, _), (x, y) in zip(made, pos):
+        rects = {}
+        for sp, (t, _), (x, y) in zip(specs, made, pos):
             out.alpha_composite(t, (x // k, y // k))
-        self._last = (whole, out)
+            rects[sp.get("tk", sp["key"])] = (x // k, y // k, t.width, t.height)
+        self.rects = rects
+        self._last = (whole, out, rects)
         return out
 
     def render_custom(self, specs, positions, S=72, show_name=True, paused=False, blink=False, watermark=True,
@@ -453,6 +491,7 @@ class Renderer:
         whole = ("custom", tuple(m[1] for m in made), tuple(pts), tuple(szs), S, show_name, paused, watermark, badge,
                  self.theme_name)
         if self._last is not None and self._last[0] == whole:
+            self.rects = self._last[2]
             return self._last[1]
         dims = [self.tile_size(z, show_name) for z in szs]
         if pts:
@@ -481,11 +520,56 @@ class Renderer:
                                                            int(S * 0.2) * k if watermark else 0,
                                                            S, paused, watermark, badge))
         img = base.copy()
-        for (t, _), (x, y) in zip(made, pts):
+        rects = {}
+        for sp, (t, _), (x, y) in zip(specs, made, pts):
             img.alpha_composite(t, (x - ox, y - oy))
+            rects[sp.get("tk", sp["key"])] = (x - ox, y - oy, t.width, t.height)
+        self.rects = rects
         out = (img, ox, oy)
-        self._last = (whole, out)
+        self._last = (whole, out, rects)
         return out
+
+    def pill(self, text, S, mode):
+        key = ("pill", text, S, mode, self.theme_name)
+        if key in self._cache:
+            return self._cache[key]
+        self._trim("pill", 12)
+        c = self.c
+        k = SS
+        f = self.font(self.font_heavy, max(8, int(S * 0.17)) * k)
+        tw = ImageDraw.Draw(Image.new("RGB", (1, 1))).textlength(text, font=f)
+        ph = int(S * 0.34) * k
+        pw = int(tw + ph * 0.9)
+        im = Image.new("RGBA", (pw, ph), (0, 0, 0, 0))
+        d = ImageDraw.Draw(im)
+        if mode == "go":
+            fill, line, fg = c["t_bar"], c["t_border"], c["t_badge_fg"]
+        elif mode == "soon":
+            fill, line, fg = c["t_bg"], (255, 214, 64), (255, 214, 64)
+        else:
+            fill, line, fg = c["t_bg"], c["t_border"], c["t_text"]
+        d.rounded_rectangle([0, 0, pw - 1, ph - 1], radius=ph // 2, fill=fill + (245,), outline=line + (255,),
+                            width=max(1, S // 36) * k)
+        self._text(d, (pw / 2, ph / 2 + k), text, f, fg, stroke=1)
+        out = im.resize((max(1, pw // k), max(1, ph // k)), Image.LANCZOS)
+        self._cache[key] = out
+        return out
+
+    @staticmethod
+    def attach_below(img, rect, pill, gap=3):
+        x, y, w, h = rect
+        px = int(x + w / 2 - pill.width / 2)
+        py = y + h + gap
+        left = max(0, -px)
+        right = max(0, px + pill.width - img.width)
+        bottom = max(0, py + pill.height - img.height)
+        if left or right or bottom:
+            big = Image.new("RGBA", (img.width + left + right, img.height + bottom), (0, 0, 0, 0))
+            big.alpha_composite(img, (left, 0))
+        else:
+            big = img.copy()
+        big.alpha_composite(pill, (px + left, py))
+        return big, left
 
 
 def flatten_on_key(rgba):

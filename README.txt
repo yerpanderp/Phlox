@@ -1,4 +1,4 @@
-PHLOX  V1.4.2
+PHLOX  V1.5
 Made by: YerpandDerp and Wynox
 =================================================
 
@@ -127,6 +127,72 @@ IF SOMETHING ISN'T DETECTED
   read. 6-8 is still accurate and uses less CPU; 10 is the default.
   Unticking X-Flame and Scorching Star also skips reading the bottom of
   the screen.
+
+NEW IN V1.5
+- Boosts tab: press Start boost (or your Start / end boost hotkey) before you
+  go, End boost when you're done. You get honey made (read off the honey
+  counter at the top of Roblox, up to 999.99Q), honey per minute, uptime and
+  times dropped for every tracked buff (click a buff), scorch pops, average
+  time between scorch pops and X-Flame lineups (X-Flame and scorch within 5s).
+  Pause / Resume, and it only counts while Roblox is in front. Every boost is
+  saved: click one to see it, sort by newest / most honey / honey per minute,
+  delete one with the x or clear them all.
+- Uptime graph: click "Uptime graph" on a boost for a full timeline of every
+  tracked buff (timer line with drops, uptime, average timer left, refresh
+  margin, longest gap, drops list, and what every buff was at any moment).
+- Scorching Star tile lights up and counts the 45s of scorch, then the last
+  15s until it can charge again.
+- Pink Petal: checks the colour so purple / periwinkle petals don't count.
+  Voice: On pickup ("pink petal"), Running out ("pink petal low") or Both.
+- Scorch statistics: the scorch card also shows "2nd X-Flame (avg left)", how
+  much scorch was left when your second X-Flame popped (about 15s is ideal).
+  Open the "Scorch statistics" dropdown under it to see every scorch: a 45s
+  bar with your lineup X-Flame and 2nd X-Flame marked, and the time left.
+  Only scorches where X-Flame was lined up count. Works on old boosts too.
+- Fixed Precision sometimes dropping to ~10s and saying "precision" when the
+  background behind the icon changed colour.
+- Fixed X-Flame / Scorching Star counts sometimes showing the wrong number.
+- Field corruption tile: shows 1-100% from your buff bar, says
+  "field corruption" once when it shows up.
+- X-Flame dark flames timer: after X-Flame pops, "Dark flames in: x.xs" shows
+  under the X-Flame tile, then "Dark flames now!" (Indicators > X-Flame timer).
+  It always warns a set time before the X-Flame flames vanish (default 2.5s).
+  X-Flame flames start about 0.45s after the pop and last 4s, x1.25 with
+  Gifted Spicy Bee (switch) and x1.5 while Flame Fuel is in your buff bar
+  (Phlox reads Flame Fuel by itself, it doesn't get its own indicator).
+- Indicators turn orange-red when they hit their warn time (Layout > Style,
+  "Turn red at warn time").
+- Indicators tab: every icon in the same frame, clearer "Warn __ left", the
+  warn box greys out when that buff's voice is muted, and a hint for dragging
+  buffs into a new order. New on / off switches with a smoother slide.
+- Lineup: the badges stay grey until Phlox is reading Roblox.
+- Rounder look: every buff icon (Lineup, Boosts, Hotbar, Uptime graph) sits in
+  the same rounded frame, and the Uptime graph panels, timeframe buttons,
+  number boxes, Hotbar slot numbers (now centred), layout toolbar and tour
+  card have rounded corners.
+- Voice settings moved to Settings > Voice: pitch, speed, volume, Test voice.
+  Voice packs: make a folder in your voices folder with .wav / .mp3 files
+  named after each line (Open voices folder has a how-to). Missing lines use
+  the robot voice.
+- Hotkeys: the report key (F4) can be changed or cleared, and there's a new
+  Start / end boost key (no default).
+- Settings and boosts are now kept in %APPDATA%\Phlox (your old settings are
+  copied over by themselves).
+- Fixed Baby Love sticking at 0.0s while it was still up, and it now catches
+  every refresh (also at 720p and when the screen goes dark).
+- Fixed Haste and Melody running down to 0 while the buff was still up, and
+  "x10" no longer reads as "x1" for a moment.
+- Fixed the Scorching Star / X-Flame indicator freezing on an old number when
+  the ability was on cooldown.
+- Adaptive scanning is now a beta setting and off by default (Settings >
+  Detection). When it's on, it stays at full speed during a boost and while
+  X-Flame / Scorching Star are charging.
+- Phlox remembers where X-Flame and Scorching Star are on your hotbar between
+  launches, so they show up right away.
+- The Phlox window can be resized, the title bar matches your theme, tabs
+  switch instantly and the mouse wheel scrolls smoothly.
+- The Uptime graph window fits your screen and its panels can't squash.
+- Home has Discord and GitHub buttons. Your ticked buffs are remembered.
 
 NEW IN V1.4.2
 - Works with Windows HDR: if the buff icons look washed out or too dark to
@@ -294,6 +360,8 @@ NEW IN V1.2
   only redrawn when something on it actually changes. Detection results are
   the same as V1.1.
 
-Settings (hotkey, voice, layout) are saved in %APPDATA%\BSSBuffMonitor.
+Settings (hotkey, voice, layout) and boosts are saved in %APPDATA%\Phlox.
 Buff ticks reset to all-on every launch.
 Fonts: Archivo Black and Poppins (SIL Open Font License). Icons: Tabler Icons (MIT, assets/ui).
+Discord and GitHub logos: Simple Icons (CC0, assets/ui/LICENSE-simple-icons.txt). Discord and GitHub
+are trademarks of their owners; Phlox isn't affiliated with them.

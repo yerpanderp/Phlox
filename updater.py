@@ -18,8 +18,13 @@ UA = "Phlox-updater"
 
 
 def parse_version(s):
-    nums = [int(x) for x in re.findall(r"\d+", s or "")][:3]
-    return tuple(nums + [0] * (3 - len(nums)))
+    parts = re.split(r"(?i)test|beta", s or "", maxsplit=1)
+    nums = [int(x) for x in re.findall(r"\d+", parts[0])][:3]
+    pre = 10 ** 6
+    if len(parts) > 1:
+        t = re.findall(r"\d+", parts[1])
+        pre = int(t[0]) if t else 0
+    return tuple(nums + [0] * (3 - len(nums))) + (pre,)
 
 
 def frozen():

@@ -1,0 +1,6 @@
+discord.png and github.png are made from the Discord and GitHub icons in Simple Icons
+(https://simpleicons.org), which are released under CC0 1.0 Universal (public domain).
+
+Discord and GitHub are trademarks of their owners. The logos are only used to link to
+the Phlox Discord server and the Phlox GitHub page; Phlox is not affiliated with or
+endorsed by Discord Inc. or GitHub, Inc.

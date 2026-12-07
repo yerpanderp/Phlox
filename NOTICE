@@ -12,3 +12,8 @@ Bee Swarm Simulator, its artwork and buff icons are the property of Onett. The c
 assets/templates, assets/masks, assets/abilities, assets/white, assets/symbols and assets/icons
 are included only so the program can recognise buffs on screen. They are not licensed by this
 project. Phlox is not affiliated with Onett or Roblox Corporation.
+
+The Discord and GitHub logos in assets/ui (discord.png, github.png) come from Simple Icons (CC0, see
+assets/ui/LICENSE-simple-icons.txt). Discord and GitHub are trademarks of their owners and are only
+used to link to the Phlox Discord server and GitHub page. Phlox is not affiliated with Discord Inc.
+or GitHub, Inc.

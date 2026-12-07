@@ -9,10 +9,10 @@ if errorlevel 1 (
 )
 python -c "import cv2, mss, PIL, comtypes, numpy" >nul 2>nul
 if errorlevel 1 (
-  echo Installing what it needs (one time)...
+  echo Installing what it needs, one time only...
   python -m pip install -r requirements.txt
 )
-echo Starting Phlox... (keep this window open - if Phlox crashes, the error shows up here)
+echo Starting Phlox... keep this window open, if Phlox crashes the error shows up here
 python main.py
 if errorlevel 1 (
   echo.

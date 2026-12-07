@@ -17,9 +17,11 @@ BUFFS = [
     dict(id="pink_petal",     name="Pink Petal",         dur=7.5,   kind="timer", stack=True,  voice="pink petal",     warn=2),
     dict(id="field_boost",    name="Pepper Boost", dur=15 * 60, kind="timer", stack=True, voice="pepper boost", warn=30),
     dict(id="super_smoothie", name="Super Smoothie",     dur=20 * 60, kind="timer", stack=False, voice="smoothie",  warn=30),
+    dict(id="flame_fuel",     name="Flame Fuel",         dur=15,   kind="timer", stack=False, voice="flame fuel",     warn=3),
     dict(id="x_flame",        name="X-Flame",            dur=None, kind="ability", stack=False, voice=None, warn=None, cap=25, cd=20),
     dict(id="scorching_star", name="Scorching Star",     dur=None, kind="ability", stack=False, voice="scorch", warn=None, cap=30, cd=60),
     dict(id="dark_heat",      name="Dark Heat",          dur=None, kind="count",   stack=True,  voice=None, warn=None),
+    dict(id="field_corruption", name="Field Corruption", short="Corruption", dur=None, kind="pct",     stack=True,  voice="field corruption", warn=None),
 ]
 ABILITY_IDS = ("x_flame", "scorching_star")
 SCORCH_DUR = 45.0
@@ -33,11 +35,11 @@ MORPHS = [
 ]
 MORPH_DUR = 30
 MAX_MORPH_TILES = 3
-IGNORE_IDS = {"scarlet_petal", "puffshroom", "white_petal", "coconut_haste", "blue_boost"}
+IGNORE_IDS = {"scarlet_petal", "puffshroom", "white_petal", "coconut_haste", "blue_boost", "other_petal"}
 MORPH_IDS = {m["id"] for m in MORPHS}
 RESYNC_IDS = {"precision"}
 FILL_IDS = {"precision": "strict", "super_smoothie": "soft", "field_boost": "soft", "haste": "white", "melody": "white",
-            "focus": "bg", "red_boost": "bg"}
+            "focus": "bg", "red_boost": "bg", "flame_fuel": "bg", "baby_love": "bg"}
 WHITE_IDS = ("haste", "melody")
 FILL_COLOR = {"super_smoothie": (80, 196, 249), "field_boost": (82, 184, 195)}
 ALL_IDS = [b["id"] for b in BUFFS] + [m["id"] for m in MORPHS]
@@ -69,10 +71,18 @@ def row_candidates(band, lo, hi, k=6):
             cands.append((int(s[y]), int(y) + 1, c))
     cands.sort(reverse=True)
     out = []
+    edges = {}
+    strong = [int(i) + 1 for i in np.argsort(rowe)[::-1][:2]] if len(rowe) else []
     for sc, y, c in cands:
+        if any(abs(y - e) <= 1 or abs(y + c - e) <= 1 for e in strong) and \
+                (edges.get(y, 0) >= 2 or edges.get(y + c, 0) >= 2):
+            continue
         if all(abs(y - y2) > 6 or abs(c - c2) > 3 for _, y2, c2 in out) and \
                 sum(abs(y - y2) <= 6 for _, y2, _c in out) < 2:
             out.append((sc, y, c))
+            for e in (y, y + c):
+                for d in (-1, 0, 1):
+                    edges[e + d] = edges.get(e + d, 0) + 1
         if len(out) >= k:
             break
     return out
@@ -385,7 +395,17 @@ def _bg_red_boost(c):
     return (G > 215) & (G - R > 45) & (G - B > 30)
 
 
-BG_PRED = {"focus": _bg_focus, "red_boost": _bg_red_boost}
+def _bg_flame_fuel(c):
+    B, G, R = c[..., 0], c[..., 1], c[..., 2]
+    return (R > 130) & (R - G > 90) & (R - B > 90)
+
+
+def _bg_baby_love(c):
+    B, G, R = c[..., 0], c[..., 1], c[..., 2]
+    return (B > 180) & (G > 180) & (B - R > 35) & (G - R > 35)
+
+
+BG_PRED = {"focus": _bg_focus, "red_boost": _bg_red_boost, "flame_fuel": _bg_flame_fuel, "baby_love": _bg_baby_love}
 
 
 def _sym_focus(c):
@@ -415,6 +435,22 @@ def fill_line_bg(cell, bid, ref):
     return BASE
 
 
+def fill_line_love(cell, ref, loose=False):
+    c = cell if cell.shape[:2] == (BASE, BASE) else cv2.resize(cell, (BASE, BASE), interpolation=cv2.INTER_AREA)
+    cnt = _bg_baby_love(c.astype(np.int16)).sum(axis=1)
+    strong = ref >= (4 if loose else 12)
+    filled = (cnt >= 0.5 * ref) & strong
+    if not filled.any():
+        return None
+    idx = np.flatnonzero(strong)
+    for j, i in enumerate(idx):
+        if filled[i] and (j + 1 >= len(idx) or filled[idx[j + 1]]):
+            if j > 0 and idx[j] - idx[j - 1] > 1:
+                return None
+            return int(i)
+    return None
+
+
 def looks_like_bear_face(cell):
     c = cell if cell.shape[:2] == (BASE, BASE) else cv2.resize(cell, (BASE, BASE), interpolation=cv2.INTER_AREA)
     face = c[8:36, 3:35].astype(np.int16)
@@ -422,6 +458,64 @@ def looks_like_bear_face(cell):
         return False
     g = cv2.cvtColor(c, cv2.COLOR_BGR2GRAY).astype(np.int16)[10:36, 6:32]
     return int((g < np.median(g) - 35).sum()) >= 20
+
+
+def read_pct(cell, glyphs):
+    if cell.shape[:2] != (BASE, BASE):
+        cell = cv2.resize(cell, (BASE, BASE), interpolation=cv2.INTER_CUBIC)
+    comps = text_components(cell)
+    if not comps:
+        return None
+    merged = []
+    for x, y, w, h, g in comps:
+        if merged and x < merged[-1][0] + merged[-1][2] - 1:
+            px, py, pw, ph, _ = merged[-1]
+            x0, y0 = min(px, x), min(py, y)
+            x1, y1 = max(px + pw, x + w), max(py + ph, y + h)
+            merged[-1] = (x0, y0, x1 - x0, y1 - y0, None)
+        else:
+            merged.append((x, y, w, h, g))
+    c = cell.astype(np.int16)
+    out = []
+    for x, y, w, h, g in merged:
+        if g is None:
+            g = c[y:y + h, x:x + w].min(axis=2).astype(np.float32)
+            g = np.clip((g - 60) / (243 - 60), 0, 1)
+        out.append((x, y, w, h, g))
+    maxh = max(o[3] for o in out)
+    if any(0.4 * maxh <= o[3] < 0.8 * maxh for o in out):
+        return None
+    v = read_stack(cell, glyphs, comps=out)
+    return v if v is not None and 1 <= v <= 100 else None
+
+
+def looks_like_corruption(cell):
+    c = cell.astype(np.int16)
+    b, g, r = c[..., 0], c[..., 1], c[..., 2]
+    lo = np.minimum(r, b)
+    mag = (lo > 100) & (g * 10 < lo * 6) & (np.abs(r - b) < lo // 2)
+    dark = c.max(axis=2) < 60
+    m = float(mag.mean())
+    if m < 0.012 or m > 0.25 or float(dark.mean()) < 0.4:
+        return False
+    q = max(2, mag.shape[0] // 5)
+    if min(float(mag[:q].mean()), float(mag[:, :q].mean()), float(mag[:, -q:].mean())) < 0.035:
+        return False
+    m8 = cv2.blur(mag.astype(np.float32), (8, 8))
+    return float(m8.max()) <= 0.55
+
+
+def looks_pink(cell):
+    c = cell if cell.shape[:2] == (BASE, BASE) else cv2.resize(cell, (BASE, BASE), interpolation=cv2.INTER_AREA)
+    r = cv2.cvtColor(c[6:32, 6:32], cv2.COLOR_BGR2HSV).astype(np.int16)
+    h, sat, val = r[..., 0] * 2, r[..., 1], r[..., 2]
+    ok = (sat > 55) & (val > 110)
+    pink = float((ok & (h >= 298) & (h <= 346)).mean())
+    viol = float((ok & (h >= 220) & (h < 298)).mean())
+    if pink < 0.2 or not ok.any():
+        return False
+    med = float(np.median(h[ok & (h >= 200)])) if (ok & (h >= 200)).any() else 0.0
+    return med >= 300 and pink >= 0.9 * viol
 
 
 def is_white_petal(cell):
@@ -566,7 +660,8 @@ class Library:
         for bid, pred in BG_PRED.items():
             fr = self.fresh.get(bid)
             if fr:
-                self.bg_ref[bid] = np.median(np.stack([pred(f.astype(np.int16)).sum(axis=1) for f in fr]), axis=0)
+                cnt = np.stack([pred(f.astype(np.int16)).sum(axis=1) for f in fr])
+                self.bg_ref[bid] = cnt.max(axis=0) if bid == "baby_love" else np.median(cnt, axis=0)
         self.white = {}
         wdir = os.path.join(asset_dir, "white")
         for wid, kw in (("haste", dict(sym_max=200, skip_number=True)), ("melody", dict(sym_max=120, skip_number=False))):
@@ -734,16 +829,33 @@ class Abilities:
         self.want = set(ABILITY_IDS)
         self.search_gap = 1.0
         self.glyphs = None
+        self.cd_glyphs = {}
+        cdir = os.path.join(asset_dir, "cdglyphs")
+        if os.path.isdir(cdir):
+            for d in os.listdir(cdir):
+                vs = []
+                for f in os.listdir(os.path.join(cdir, d)):
+                    g = cv2.imread(os.path.join(cdir, d, f), cv2.IMREAD_GRAYSCALE)
+                    if g is not None:
+                        vs.append(glyph_vec((g > 127).astype(np.float32)))
+                if vs:
+                    self.cd_glyphs[d] = np.stack(vs)
         self.pos = {a: None for a in ABILITY_IDS}
         self.last_seen = {a: None for a in ABILITY_IDS}
         self.missing_since = {a: None for a in ABILITY_IDS}
         self.cd_start = {a: None for a in ABILITY_IDS}
         self.count = {a: None for a in ABILITY_IDS}
         self.hist = {a: [] for a in ABILITY_IDS}
+        self.below_since = {a: None for a in ABILITY_IDS}
         self.cd_hist = {a: [] for a in ABILITY_IDS}
         self.seen_cd = {a: False for a in ABILITY_IDS}
         self.pop_at = {a: None for a in ABILITY_IDS}
         self.row_ref = {a: None for a in ABILITY_IDS}
+        self.anchor = {a: None for a in ABILITY_IDS}
+        self.saved = {}
+        self.unconf = {}
+        self.band_key = None
+        self.seeded = None
         self.pops = []
         self.search_t = -1e9
         self.paused = False
@@ -785,6 +897,8 @@ class Abilities:
                         fine = (sc, x, y)
             if fine and fine[0] >= 0.88:
                 self.pos[aid] = (fine[1], fine[2])
+                self.anchor[aid] = (fine[1], fine[2], fine[0])
+                self.unconf.pop(aid, None)
 
     def _read(self, band, x, y):
         r = band[y + 20:y + 42, x + 8:x + 44].astype(np.int16)
@@ -835,7 +949,7 @@ class Abilities:
                 s += "1"
                 continue
             v = glyph_vec((lab[cy:cy + h, cx:cx + w] > 0).astype(np.float32))
-            best = max((float((M @ v).max()), d) for d, M in self.glyphs.items())
+            best = max((float((M @ v).max()), d) for d, M in (self.cd_glyphs or self.glyphs).items())
             if best[0] < 0.45:
                 return None
             s += best[1]
@@ -850,6 +964,9 @@ class Abilities:
         for aid in ABILITY_IDS:
             if before[aid] is None and self.cd_start[aid] is not None:
                 self.pop_at[aid] = self.cd_start[aid]
+                self.count[aid] = 0
+                self.hist[aid] = []
+                self.below_since[aid] = None
                 if now - self.cd_start[aid] < 5:
                     self.pops.append(aid)
 
@@ -858,24 +975,41 @@ class Abilities:
         self.paused = False
         if band is None:
             return
-        want = [a for a in ABILITY_IDS if a in self.want and self.pos[a] is None]
+        self.band_key = "%dx%d" % (band.shape[1], band.shape[0])
+        self._seed(now)
+        for aid, t0 in list(self.unconf.items()):
+            if now - t0 > 60:
+                self.unconf.pop(aid, None)
+                if self.last_seen[aid] is None and self.cd_start[aid] is None:
+                    self.pos[aid] = None
+                    self.anchor[aid] = None
+        want = [a for a in ABILITY_IDS if a in self.want and (self.pos[a] is None or a in self.unconf)]
         if want and now - self.search_t > self.search_gap:
             self.search_t = now
             self._search(band, want)
             self.search_gap = 1.0 if all(self.pos[a] is not None for a in want) else min(5.0, self.search_gap * 1.6)
+        self._row_scan(band, now)
+        self._same_row()
         for aid in ABILITY_IDS:
             p = self.pos[aid]
             if p is None:
                 continue
+            a = self.anchor[aid]
+            rad = 6 if a is not None and a[2] <= 0.80 else 2
+            if a is not None and (abs(p[0] - a[0]) > rad or abs(p[1] - a[1]) > rad):
+                p = self.pos[aid] = (a[0], a[1])
+                self.hist[aid] = []
             best = None
             sc0 = self._score(band[p[1]:p[1] + 38, p[0]:p[0] + 38], aid)
             if sc0 >= self.PRESENT + 0.06:
                 best = (sc0, p[0], p[1])
             else:
-                for dx in (-2, -1, 0, 1, 2):
-                    for dy in (-2, -1, 0, 1, 2):
+                for dx in range(-rad, rad + 1):
+                    for dy in range(-rad, rad + 1):
                         x, y = p[0] + dx, p[1] + dy
                         if x < 0 or y < 0:
+                            continue
+                        if a is not None and (abs(x - a[0]) > rad or abs(y - a[1]) > rad):
                             continue
                         sc = sc0 if (dx, dy) == (0, 0) else self._score(band[y:y + 38, x:x + 38], aid)
                         if best is None or sc > best[0]:
@@ -901,12 +1035,15 @@ class Abilities:
                         self.seen_cd[aid] = True
             if present:
                 getattr(self, "back_run", {}).pop(aid, None)
+                self.unconf.pop(aid, None)
             if present and self.cd_start[aid] is None and self.last_seen[aid] is not None and \
                     self._cd_check(aid, band, best[1], best[2], now):
                 continue
             if present:
                 self.row_ref[aid] = self._row_strip(band, best[1], best[2])
                 self.pos[aid] = (best[1], best[2])
+                if best[0] >= 0.92 and (a is None or best[0] >= a[2] - 0.02):
+                    self.anchor[aid] = (best[1], best[2], best[0])
                 self.last_seen[aid] = now
                 self.missing_since[aid] = None
                 if self.cd_start[aid] is not None:
@@ -923,13 +1060,23 @@ class Abilities:
                     vals, counts = np.unique(self.hist[aid], return_counts=True)
                     cand, n = int(vals[np.argmax(counts)]), int(counts.max())
                     cur = self.count[aid]
-                    last2 = self.hist[aid][-2:]
+                    h = self.hist[aid]
+                    last2 = h[-2:]
+                    if v < (cur if cur is not None else -1):
+                        self.below_since[aid] = self.below_since.get(aid) or now
+                    else:
+                        self.below_since[aid] = None
                     if cur is None:
                         if n >= 2:
                             self.count[aid] = cand
-                    elif len(last2) == 2 and last2[0] == last2[1] and last2[1] > cur:
+                    elif len(last2) == 2 and last2[0] == last2[1] and last2[1] > cur and \
+                            (last2[1] - cur <= 4 or (len(h) >= 4 and len(set(h[-4:])) == 1)):
                         self.count[aid] = last2[1]
-                    elif cand < cur and n >= 6 and len(self.hist[aid]) >= 6 and self.low_ok(aid, cand):
+                    elif len(h) >= 3 and len(set(h[-3:])) == 1 and h[-1] < cur and \
+                            self.below_since.get(aid) is not None and now - self.below_since[aid] >= 2.0:
+                        self.count[aid] = h[-1]
+                        self.below_since[aid] = None
+                    elif cand < cur and n >= 6 and len(h) >= 6 and self.low_ok(aid, cand):
                         self.count[aid] = cand
             else:
                 if p is None:
@@ -948,6 +1095,7 @@ class Abilities:
                                 self.cd_start[aid] = start
                             self.seen_cd[aid] = True
                             self.missing_since[aid] = self.missing_since[aid] or now
+                            self.unconf.pop(aid, None)
                             accepted = True
                 if accepted:
                     continue
@@ -966,8 +1114,139 @@ class Abilities:
                 elif self.cd_start[aid] is not None and \
                         now - self.cd_start[aid] > self.cd[aid] + 20:
                     self.pos[aid] = None
+                    self.anchor[aid] = None
                     self.cd_start[aid] = None
                     self.count[aid] = None
+
+    PITCH = 40
+
+    def _seed(self, now):
+        if self.seeded == self.band_key:
+            return
+        self.seeded = self.band_key
+        got = self.saved.get(self.band_key) if isinstance(self.saved, dict) else None
+        if not isinstance(got, dict):
+            return
+        for aid in ABILITY_IDS:
+            v = got.get(aid)
+            if self.pos[aid] is None and isinstance(v, (list, tuple)) and len(v) == 2:
+                self.pos[aid] = (int(v[0]), int(v[1]))
+                self.anchor[aid] = (int(v[0]), int(v[1]), 0.80)
+                self.unconf[aid] = now
+
+    def export(self):
+        return {a: [int(v[0]), int(v[1])] for a, v in self.anchor.items()
+                if v is not None and v[2] >= 0.9 and a not in self.unconf}
+
+    def _row_scan(self, band, now):
+        miss = [a for a in ABILITY_IDS if self.pos[a] is None and a in self.want]
+        found = [a for a in ABILITY_IDS if self.anchor[a] is not None]
+        if not miss:
+            self.scan_hist = {}
+            return
+        if not found:
+            self._band_scan(band, now, miss)
+            return
+        if now - getattr(self, "scan_t", -1e9) < 0.3:
+            return
+        self.scan_t = now
+        ox, oy = self.anchor[found[0]][:2]
+        hist = getattr(self, "scan_hist", {})
+        taken = {self.anchor[a][0] for a in found}
+        seen = set()
+        for k in range(-14, 15):
+            if k == 0:
+                continue
+            x = ox + k * self.PITCH
+            if x < 0 or x + 38 > band.shape[1] or any(abs(x - tx) < 20 for tx in taken):
+                continue
+            cdv = self._read_cd(band, x, oy)
+            if cdv is None:
+                continue
+            seen.add(x)
+            h = [(t, v) for t, v in hist.get(x, []) if now - t <= 4.0] + [(now, cdv)]
+            hist[x] = h
+            if len(h) < 4:
+                continue
+            ok = all(abs((h[j][1] - (h[j + 1][0] - h[j][0])) - h[j + 1][1]) <= 1.2 for j in range(len(h) - 4, len(h) - 1))
+            if not ok or h[-1][0] - h[-4][0] < 0.8:
+                continue
+            for aid in miss:
+                if aid == "scorching_star" and self.cd["x_flame"] < cdv <= self.cd[aid]:
+                    self.pos[aid] = (x, oy)
+                    self.anchor[aid] = (x, oy, 0.80)
+                    self.cd_start[aid] = now - (self.cd[aid] - cdv) - 0.5
+                    self.seen_cd[aid] = True
+                    self.missing_since[aid] = now
+                    self.cd_hist[aid] = list(h)
+                    hist.pop(x, None)
+                    break
+        self.scan_hist = {x: v for x, v in hist.items() if x in seen}
+
+    def _band_scan(self, band, now, miss):
+        if "scorching_star" not in miss or now - getattr(self, "bscan_t", -1e9) < 0.4:
+            return
+        self.bscan_t = now
+        r = band.astype(np.int16)
+        R, G, B = r[..., 2], r[..., 1], r[..., 0]
+        m = ((R >= 150) & (R - G >= 55) & (R - B >= 40)).astype(np.uint8)
+        n, lab, st, _ = cv2.connectedComponentsWithStats(m, 8)
+        guesses = []
+        for i in range(1, n):
+            cx, cy, w, h, a = (int(v) for v in st[i])
+            if not (8 <= h <= 18 and w <= 12 and a >= 6):
+                continue
+            g = (cx - 12, cy - 20)
+            if all(abs(g[0] - q[0]) > 20 or abs(g[1] - q[1]) > 12 for q in guesses):
+                guesses.append(g)
+        hist = getattr(self, "bscan_hist", {})
+        seen = set()
+        for gx, gy in guesses[:12]:
+            hit = None
+            for dy in (0, -4, 4, -8, 8):
+                for dx in (0, -4, 4, -8, 8):
+                    x, y = gx + dx, gy + dy
+                    if x < 0 or y < 0 or y + 38 > band.shape[0] or x + 38 > band.shape[1]:
+                        continue
+                    v = self._read_cd(band, x, y)
+                    if v is not None and 2 <= v <= self.cd["scorching_star"]:
+                        hit = (x, y, v)
+                        break
+                if hit:
+                    break
+            if hit is None:
+                continue
+            x, y, v = hit
+            key = (x // 16, y // 16)
+            seen.add(key)
+            h = [(t, vv, xx, yy) for t, vv, xx, yy in hist.get(key, []) if now - t <= 4.0] + [(now, v, x, y)]
+            hist[key] = h
+            if len(h) < 4 or h[-1][0] - h[-4][0] < 0.8 or v <= self.cd["x_flame"]:
+                continue
+            if not all(abs((h[j][1] - (h[j + 1][0] - h[j][0])) - h[j + 1][1]) <= 1.2 for j in range(len(h) - 4, len(h) - 1)):
+                continue
+            aid = "scorching_star"
+            self.pos[aid] = (x, y)
+            self.anchor[aid] = (x, y, 0.80)
+            self.cd_start[aid] = now - (self.cd[aid] - v) - 0.5
+            self.seen_cd[aid] = True
+            self.missing_since[aid] = now
+            self.cd_hist[aid] = [(t, vv) for t, vv, _, _ in h]
+            hist = {}
+            break
+        self.bscan_hist = {k: v for k, v in hist.items() if k in seen}
+
+    def _same_row(self):
+        a, b = (self.anchor[k] for k in ABILITY_IDS)
+        if a is None or b is None or abs(a[1] - b[1]) <= 3:
+            return
+        good, bad = (0, 1) if a[2] >= b[2] else (1, 0)
+        ids = ABILITY_IDS
+        g, w = self.anchor[ids[good]], self.anchor[ids[bad]]
+        self.anchor[ids[bad]] = (w[0], g[1], w[2] - 0.05)
+        self.pos[ids[bad]] = (w[0], g[1])
+        self.hist[ids[bad]] = []
+        self.count[ids[bad]] = None
 
     @staticmethod
     def _row_strip(band, x, y):
@@ -1093,6 +1372,7 @@ class Engine:
         self.durations = {}
         self.morph_slots = [None] * MAX_MORPH_TILES
         self.morph_last = {}
+        self.appear_last = {}
         self.precise_prev = None
         self.last_debug = []
         self.last_band = None
@@ -1218,13 +1498,21 @@ class Engine:
             W = self.lib.white.get(tr.id)
             if W is None:
                 return False
-            _, k = W.analyse(raw, min_n=8)
+            conf, k = W.analyse(raw, min_n=8)
             col = None
+            if k is not None and conf < 0.8:
+                return tr.fill_ok
         elif kind == "bg":
             ref = self.lib.bg_ref.get(tr.id)
             if ref is None:
                 return False
-            k, col = fill_line_bg(raw, tr.id, ref), None
+            if tr.id == "baby_love":
+                k = fill_line_love(raw, ref)
+                if k is None and not tr.fill_ok:
+                    k = fill_line_love(raw, ref, loose=True)
+            else:
+                k = fill_line_bg(raw, tr.id, ref)
+            col = None
         elif kind == "strict":
             k, col = fill_line(raw, tr.fill_color)
             if k is not None and k <= H // 2:
@@ -1234,11 +1522,36 @@ class Engine:
             k, col = fill_line_soft(raw, FILL_COLOR[tr.id])
         if k is None:
             return tr.fill_ok
+        if kind == "strict" and tr.fill_ok:
+            implied = (now - tr.start) / sp
+            if k > implied + 5:
+                far = [h for h in getattr(tr, "fill_far", []) if now - h[0] <= 8.0] + [(now, k)]
+                tr.fill_far = far
+                ks = [h[1] for h in far]
+                if now - far[0][0] >= 5.0 and len(far) >= 12 and max(ks) - min(ks) <= 4:
+                    self.log.append((now, 'fill resync %.1f->%d' % (implied, k), tr.id))
+                    tr.start = now - max(0.0, k - 0.5) * sp
+                    tr.fill_far = []
+                    tr.fill_marks = []
+                    tr.fill_odd = []
+                    tr.fill_pending = None
+                    tr.fill_prev = (now, k)
+                return True
+            tr.fill_far = []
         prev, tr.fill_prev = tr.fill_prev, (now, k)
         if kind == "soft" and prev is not None and now - prev[0] <= 1.0 and tr.fill_ok:
             return self._fill_soft(tr, now, k, prev, sp)
         if prev is None or now - prev[0] > 1.0:
             implied = (now - tr.start) / sp
+            if tr.id == "baby_love" and tr.fill_ok and k <= 2 and implied - k >= 4 and now - tr.start > 1.2:
+                self._restart(tr, now, None, 'refresh')
+                tr.ref_due = now
+                tr.start = now - max(0.0, k - 0.5) * sp
+                tr.estimated = False
+                tr.fill_ok = True
+                tr.checked_start = True
+                tr.fill_prev = (now, k)
+                return True
             if not tr.fill_ok:
                 if kind == "white":
                     tr.first_ks = getattr(tr, "first_ks", []) + [k]
@@ -1280,12 +1593,15 @@ class Engine:
             elif now - p_t >= confirm:
                 tr.fill_pending = None
                 if now - tr.start > 1.2:
+                    if kind == "white":
+                        start = (p_tp + p_t) / 2
+                    else:
+                        start = (p_tp + p_t) / 2 if p_k <= 1 else p_t - (p_k - 0.5) * sp
+                    if kind == "strict" and start <= tr.start + 1.0:
+                        return True
                     self._restart(tr, now, None, 'refresh')
                     tr.ref_due = now
-                    if kind == "white":
-                        tr.start = (p_tp + p_t) / 2
-                    else:
-                        tr.start = (p_tp + p_t) / 2 if p_k <= 1 else p_t - (p_k - 0.5) * sp
+                    tr.start = start
                     tr.estimated = False
                 return True
             else:
@@ -1316,7 +1632,23 @@ class Engine:
             else:
                 tr.fill_odd = []
         if kind == "white":
-            if k <= 2 and kp >= 4:
+            implied = (now - tr.start) / sp
+            hist = getattr(tr, "fill_odd", [])
+            if k <= implied - 5 and k <= 6:
+                hist = [h for h in hist if now - h[0] <= 2.0] + [(now, k)]
+                tr.fill_odd = hist
+                if len(hist) >= 3 and now - hist[0][0] >= 0.5 and max(h[1] for h in hist) - min(h[1] for h in hist) <= 2 \
+                        and now - tr.start > 1.2:
+                    t0, k0 = hist[0]
+                    self._restart(tr, now, None, 'refresh (missed)')
+                    tr.ref_due = now
+                    tr.start = t0 - max(0.0, k0 - 2) * sp
+                    tr.estimated = False
+                    tr.fill_odd = []
+                    return True
+            else:
+                tr.fill_odd = []
+            if k <= 3 and kp - k >= 4:
                 tr.fill_pending = (now, tp, k)
                 return True
         elif k < kp and (k <= 1 or kp - k >= 2):
@@ -1515,6 +1847,10 @@ class Engine:
                 r = (red_vs_scarlet(cells[idx]) or r[0], r[1], None)
             if r is not None and r[0] == "pink_petal" and is_white_petal(cells[idx]):
                 r = ("white_petal", r[1], None)
+            if r is not None and r[0] == "pink_petal" and not looks_pink(cells[idx]):
+                r = ("other_petal", r[1], None)
+            if r is None and "field_corruption" in self.enabled and looks_like_corruption(cells[idx]):
+                r = ("field_corruption", 0.9, None)
             if r is None:
                 r = self._white_label(cells[idx])
             if r is None:
@@ -1566,7 +1902,7 @@ class Engine:
             for j in range(max(0, tr.slot - 2), min(len(cells), tr.slot + 2)):
                 if j in labels:
                     continue
-                if bid == "pink_petal" and is_white_petal(cells[j]):
+                if bid == "pink_petal" and (is_white_petal(cells[j]) or not looks_pink(cells[j])):
                     continue
                 s = ncc(cells[j], tr.cell)
                 if s > 0.88 and (best is None or s > best[0]):
@@ -1623,6 +1959,9 @@ class Engine:
                 sc = getattr(tr, "stack_cache", None)
                 if sc is not None and sc[0] == tkey:
                     v = sc[1]
+                elif bid == "field_corruption":
+                    v = read_pct(cell, self.lib.glyphs)
+                    tr.stack_cache = (tkey, v)
                 else:
                     v = read_stack(cell, self.lib.glyphs)
                     if bid in WHITE_IDS:
@@ -1631,19 +1970,34 @@ class Engine:
                             v = read_stack(cell, self.lib.glyphs, comps=enc)
                         if v is None and not text_components(cell) and not enc:
                             v = 1
-                    elif v is None and not text_components(cell):
+                    elif v is None and bid != "field_corruption" and not text_components(cell):
                         v = 1
                     tr.stack_cache = (tkey, v)
-                if v is not None and 0 < v <= 999:
+                if v is not None and tr.stack is not None and len(str(v)) < len(str(tr.stack)) and \
+                        (bid in WHITE_IDS or bid == "field_corruption"):
+                    if getattr(tr, "short_since", None) is None:
+                        tr.short_since = now
+                    if now - tr.short_since < 2.0:
+                        v = None
+                elif v is not None:
+                    tr.short_since = None
+                if v is not None and 0 < v <= (100 if bid == "field_corruption" else 999):
                     tr.stack_hist = (tr.stack_hist + [v])[-5:]
                     vals, counts = np.unique(tr.stack_hist, return_counts=True)
                     cand = int(vals[np.argmax(counts)])
-                    if tr.stack is None or counts.max() >= 3:
-                        if tr.stack is not None and cand > tr.stack and dur and (not tr.fill_ok or bid in WHITE_IDS):
+                    if (tr.stack is None and bid != "field_corruption") or counts.max() >= 3:
+                        peak = getattr(tr, "stack_peak", None)
+                        again = bid in WHITE_IDS and peak is not None and cand <= peak[0] and now - peak[1] <= (dur or 0)
+                        fp = getattr(tr, "fill_prev", None)
+                        live_fill = tr.fill_ok and fp is not None and now - fp[0] <= 1.0
+                        if tr.stack is not None and cand > tr.stack and dur and not again and \
+                                (not live_fill if bid in WHITE_IDS else not tr.fill_ok):
                             began = now - 0.2 if bid in WHITE_IDS else now
                             self._restart(tr, now, cell, 'stack')
                             tr.start = began
                         tr.stack = cand
+                        if peak is None or cand >= peak[0] or now - peak[1] > (dur or 0):
+                            tr.stack_peak = (cand, now)
 
             fill = bid in FILL_IDS and dur and idx < len(raw_cells) and \
                 self._fill_timer(tr, raw_cells[idx], now, dur, FILL_IDS[bid])
@@ -1686,6 +2040,10 @@ class Engine:
                             tr.resume_check = False
             if not tr.confirmed and tr.hits >= (3 if is_morph else self.APPEAR_HITS):
                 tr.confirmed = True
+                if bid == "field_corruption" and now - self.appear_last.get(bid, -1e9) > self.RESUME_WITHIN:
+                    events.append(("appear", bid))
+                if bid == "pink_petal":
+                    events.append(("got", bid))
                 if is_morph and now - self.morph_last.get(bid, -1e9) > self.RESUME_WITHIN:
                     events.append(("morph", bid))
 
@@ -1795,6 +2153,8 @@ class Engine:
                     self.precise_prev = cur
             if bid in MORPH_IDS and tr.confirmed:
                 self.morph_last[bid] = tr.last_seen
+            if bid == "field_corruption" and tr.confirmed:
+                self.appear_last[bid] = tr.last_seen
             if gone:
                 if tr.confirmed:
                     self.ghosts[bid] = tr
